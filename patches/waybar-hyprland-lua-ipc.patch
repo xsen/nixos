@@ -1,0 +1,162 @@
+diff -urN a/include/modules/hyprland/backend.hpp b/include/modules/hyprland/backend.hpp
+--- a/include/modules/hyprland/backend.hpp	2026-09-24 16:55:05.141615192 +0500
++++ b/include/modules/hyprland/backend.hpp	2026-09-24 16:55:05.141821193 +0500
+@@ -1,3 +1,4 @@
++#include <optional>
+ #pragma once
+ 
+ #include <filesystem>
+@@ -34,10 +35,18 @@
+   Json::Value getSocket1JsonReply(const std::string& rq);
+   static std::filesystem::path getSocketFolder(const char* instanceSig);
+ 
++  static std::string dispatch(const std::string& dispatcher, const std::string& arg = "");
++
+  protected:
+   static std::filesystem::path socketFolder_;
+ 
+  private:
++  static bool isLuaProtocol();
++  static std::string buildLuaDispatch(const std::string& dispatcher, const std::string& arg);
++  static std::optional<bool> s_luaProtocolDetected_;
++  static std::mutex s_protocolMutex_;
++
++ private:
+   void socketListener();
+   void parseIPC(const std::string&);
+ 
+diff -urN a/src/modules/hyprland/backend.cpp b/src/modules/hyprland/backend.cpp
+--- a/src/modules/hyprland/backend.cpp	2026-09-24 16:55:05.141690712 +0500
++++ b/src/modules/hyprland/backend.cpp	2026-09-24 16:55:05.141891943 +0500
+@@ -10,11 +10,16 @@
+ #include <unistd.h>
+ 
+ #include <filesystem>
++#include <cctype>
++#include <optional>
++#include <string_view>
+ #include <string>
+ 
+ namespace waybar::modules::hyprland {
+ 
+ std::filesystem::path IPC::socketFolder_;
++std::optional<bool> IPC::s_luaProtocolDetected_;
++std::mutex IPC::s_protocolMutex_;
+ 
+ std::filesystem::path IPC::getSocketFolder(const char* instanceSig) {
+   static std::mutex folderMutex;
+@@ -243,4 +248,84 @@
+   return parser_.parse(reply);
+ }
+ 
++bool IPC::isLuaProtocol() {
++  std::lock_guard<std::mutex> lock(s_protocolMutex_);
++  if (s_luaProtocolDetected_.has_value()) {
++    return *s_luaProtocolDetected_;
++  }
++
++  try {
++    std::string sysInfo = getSocket1Reply("systeminfo");
++    static constexpr std::string_view key = "configProvider:";
++    auto keyPos = sysInfo.find(key);
++    bool luaProto = false;
++    if (keyPos != std::string::npos) {
++      size_t valuePos = sysInfo.find_first_not_of(" \t", keyPos + key.size());
++      if (valuePos != std::string::npos) {
++        size_t end = sysInfo.find_first_of("\r\n", valuePos);
++        std::string provider = (end == std::string::npos)
++                                   ? sysInfo.substr(valuePos)
++                                   : sysInfo.substr(valuePos, end - valuePos);
++        while (!provider.empty() && std::isspace(static_cast<unsigned char>(provider.back()))) {
++          provider.pop_back();
++        }
++        luaProto = (provider == "lua");
++      }
++    }
++
++    if (luaProto) {
++      spdlog::info("Hyprland IPC: detected Lua-based dispatch protocol");
++    } else {
++      spdlog::info("Hyprland IPC: detected legacy dispatch protocol");
++    }
++
++    s_luaProtocolDetected_ = luaProto;
++    return luaProto;
++  } catch (const std::exception& e) {
++    spdlog::warn("Hyprland IPC: could not read systeminfo ({}), will retry later", e.what());
++    return false;
++  }
++}
++
++static inline std::string escapeLuaString(const std::string& str) {
++  std::string res;
++  res.reserve(str.size() + 4);
++  for (char ch : str) {
++    if (ch == '\\' || ch == '"') {
++      res += '\\';
++    }
++    res += ch;
++  }
++  return res;
++}
++
++std::string IPC::buildLuaDispatch(const std::string& dispatcher, const std::string& arg) {
++  std::string escapedArg = escapeLuaString(arg);
++  if (dispatcher == "workspace") {
++    return "/dispatch hl.dsp.focus({ workspace = \"" + escapedArg + "\" })";
++  }
++  if (dispatcher == "focusworkspaceoncurrentmonitor") {
++    return "/dispatch hl.dsp.focus({ workspace = \"" + escapedArg + "\", on_current_monitor = true })";
++  }
++  if (dispatcher == "togglespecialworkspace") {
++    if (arg.empty()) {
++      return "/dispatch hl.dsp.workspace.toggle_special()";
++    }
++    return "/dispatch hl.dsp.workspace.toggle_special(\"" + escapedArg + "\")";
++  }
++  spdlog::warn("Hyprland IPC: unknown dispatcher '{}' in Lua mode, attempting generic format", dispatcher);
++  return "/dispatch hl.dsp." + dispatcher + "(\"" + escapedArg + "\")";
++}
++
++std::string IPC::dispatch(const std::string& dispatcher, const std::string& arg) {
++  if (isLuaProtocol()) {
++    return getSocket1Reply(buildLuaDispatch(dispatcher, arg));
++  }
++  std::string cmd = "dispatch " + dispatcher;
++  if (!arg.empty()) {
++    cmd += " " + arg;
++  }
++  return getSocket1Reply(cmd);
++}
++
+ }  // namespace waybar::modules::hyprland
+diff -urN a/src/modules/hyprland/workspace.cpp b/src/modules/hyprland/workspace.cpp
+--- a/src/modules/hyprland/workspace.cpp	2026-09-24 16:55:05.141740802 +0500
++++ b/src/modules/hyprland/workspace.cpp	2026-09-24 16:55:05.141957548 +0500
+@@ -71,20 +71,20 @@
+     try {
+       if (id() > 0) {  // normal
+         if (m_workspaceManager.moveToMonitor()) {
+-          m_ipc.getSocket1Reply("dispatch focusworkspaceoncurrentmonitor " + std::to_string(id()));
++          IPC::dispatch("focusworkspaceoncurrentmonitor", std::to_string(id()));
+         } else {
+-          m_ipc.getSocket1Reply("dispatch workspace " + std::to_string(id()));
++          IPC::dispatch("workspace", std::to_string(id()));
+         }
+       } else if (!isSpecial()) {  // named (this includes persistent)
+         if (m_workspaceManager.moveToMonitor()) {
+-          m_ipc.getSocket1Reply("dispatch focusworkspaceoncurrentmonitor name:" + name());
++          IPC::dispatch("focusworkspaceoncurrentmonitor", "name:" + name());
+         } else {
+-          m_ipc.getSocket1Reply("dispatch workspace name:" + name());
++          IPC::dispatch("workspace", "name:" + name());
+         }
+       } else if (id() != -99) {  // named special
+-        m_ipc.getSocket1Reply("dispatch togglespecialworkspace " + name());
++        IPC::dispatch("togglespecialworkspace", name());
+       } else {  // special
+-        m_ipc.getSocket1Reply("dispatch togglespecialworkspace");
++        IPC::dispatch("togglespecialworkspace", "");
+       }
+       return true;
+     } catch (const std::exception& e) {

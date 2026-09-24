@@ -72,8 +72,12 @@ let
       WS=$(${pkgs.hyprland}/bin/hyprctl clients -j | ${pkgs.jq}/bin/jq -r --arg pat "$TITLE_PAT" '.[] | select((.class | test("^[yY]andex-browser$")) and (.title | test($pat))) | .workspace.id' | head -n 1)
       if [ -n "$WS" ] && [ "$WS" != "null" ] && [ "$WS" != "-1" ]; then
         ADDR=$(${pkgs.hyprland}/bin/hyprctl clients -j | ${pkgs.jq}/bin/jq -r --arg pat "$TITLE_PAT" '.[] | select((.class | test("^[yY]andex-browser$")) and (.title | test($pat))) | .address' | head -n 1)
-        ${pkgs.hyprland}/bin/hyprctl dispatch workspace "$WS"
-        ${pkgs.hyprland}/bin/hyprctl dispatch focuswindow "address:$ADDR"
+        ${pkgs.hyprland}/bin/hyprctl dispatch "hl.dsp.focus({ workspace = '$WS' })"
+        if [ -n "$ADDR" ] && [ "$ADDR" != "null" ]; then
+          ${pkgs.hyprland}/bin/hyprctl dispatch "hl.dsp.focus({ window = 'address:$ADDR' })"
+        else
+          ${pkgs.hyprland}/bin/hyprctl dispatch "hl.dsp.focus({ window = 'title:$TITLE_PAT' })"
+        fi
         exit 0
       else
         yandex-browser-stable --profile-directory="$PROFILE" &
@@ -100,11 +104,11 @@ let
 
     ADDR=$(${pkgs.hyprland}/bin/hyprctl clients -j | ${pkgs.jq}/bin/jq -r --arg pat "$TITLE_PAT" '.[] | select((.class | test("^[yY]andex-browser$")) and (.title | test($pat))) | .address' | head -n 1)
 
-    ${pkgs.hyprland}/bin/hyprctl dispatch workspace "$WS"
+    ${pkgs.hyprland}/bin/hyprctl dispatch "hl.dsp.focus({ workspace = '$WS' })"
     if [ -n "$ADDR" ] && [ "$ADDR" != "null" ]; then
-      ${pkgs.hyprland}/bin/hyprctl dispatch focuswindow "address:$ADDR"
+      ${pkgs.hyprland}/bin/hyprctl dispatch "hl.dsp.focus({ window = 'address:$ADDR' })"
     else
-      ${pkgs.hyprland}/bin/hyprctl dispatch focuswindow "title:$TITLE_PAT"
+      ${pkgs.hyprland}/bin/hyprctl dispatch "hl.dsp.focus({ window = 'title:$TITLE_PAT' })"
     fi
   '';
 in

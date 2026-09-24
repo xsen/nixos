@@ -76,4 +76,11 @@ in
       "1"
     ];
   });
+
+  # Fix Hyprland >= 0.54/0.56 Lua dispatch protocol support for workspaces click/scroll
+  waybar = prev.waybar.overrideAttrs (oldAttrs: {
+    patches = (oldAttrs.patches or [ ]) ++ [
+      ./patches/waybar-hyprland-lua-ipc.patch
+    ];
+  });
 }
