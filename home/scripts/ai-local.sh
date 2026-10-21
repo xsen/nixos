@@ -19,7 +19,7 @@ MODEL_PATH="$MODELS_DIR/$DEFAULT_MODEL"
 
 # Server parameters
 HOST="127.0.0.1"
-PORT="8080"
+PORT="18080"
 PARALLEL_SLOTS="1"
 CACHE_TYPE_K="q4_0"
 CACHE_TYPE_V="q4_0"
@@ -83,9 +83,13 @@ update_opencode_config() {
         tmp_file=$(mktemp)
         jq --arg ctx "$ctx" \
            --arg name "Qwen 3.8 27B ($mode_name)" \
-           'if .provider["local-llama"].models["qwen3.8-27b"] then
-              .provider["local-llama"].models["qwen3.8-27b"].contextLength = ($ctx | tonumber) |
-              .provider["local-llama"].models["qwen3.8-27b"].name = $name
+           --arg baseURL "http://$HOST:$PORT/v1" \
+           'if .provider["local-llama"] then
+              .provider["local-llama"].options.baseURL = $baseURL |
+              if .provider["local-llama"].models["qwen3.8-27b"] then
+                .provider["local-llama"].models["qwen3.8-27b"].contextLength = ($ctx | tonumber) |
+                .provider["local-llama"].models["qwen3.8-27b"].name = $name
+              else . end
             else . end' \
            "$OPENCODE_CONFIG" > "$tmp_file" && mv "$tmp_file" "$OPENCODE_CONFIG"
     fi

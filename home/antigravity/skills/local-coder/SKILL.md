@@ -40,7 +40,7 @@ metadata:
 ### Шаг 2. Запуск OpenCode в фоновом режиме
 Перед запуском проверь, запущен ли локальный сервер инференса:
 ```bash
-curl -s http://127.0.0.1:8080/health | grep -q '"status":\s*"ok"' || ai-local start
+curl -s http://127.0.0.1:18080/health | grep -q '"status":\s*"ok"' || ai-local start
 ```
 
 Запусти автономный прогон OpenCode через инструмент `run_command`:

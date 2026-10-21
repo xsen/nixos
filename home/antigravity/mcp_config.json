@@ -19,14 +19,9 @@
       "timeoutSeconds": 30
     },
     "dbhub": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@bytebase/dbhub@latest",
-        "--transport",
-        "stdio"
-      ],
-      "timeoutSeconds": 30
+      "command": "/home/evgeny/.gemini/config/scripts/launch-dbhub.sh",
+      "args": [],
+      "timeoutSeconds": 60
     },
     "sequential-thinking": {
       "command": "npx",
