@@ -55,6 +55,7 @@ in
     opencode
     codex
     llmfit
+    (llama-cpp.override { cudaSupport = true; })
     cargo
     rustc
     rustfmt
