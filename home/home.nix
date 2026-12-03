@@ -62,6 +62,19 @@
       terminal = false;
       mimeType = [ "inode/directory" ];
     };
+
+    desktopEntries."herdr" = {
+      name = "Herdr Workspace";
+      comment = "Terminal workspace manager for AI coding agents";
+      exec = "ghostty --config-file=${config.home.homeDirectory}/.config/ghostty/herdr.conf -e herdr";
+      icon = "utilities-terminal";
+      terminal = false;
+      categories = [
+        "Development"
+        "System"
+        "TerminalEmulator"
+      ];
+    };
   };
 
   home = {

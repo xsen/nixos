@@ -1,0 +1,56 @@
+# Herdr configuration aligned with Ghostty Vim-style keybindings
+
+onboarding = false
+
+[theme]
+name = "catppuccin"
+
+[terminal]
+new_cwd = "follow"
+
+[ui]
+hide_tab_bar_when_single_tab = true
+prompt_new_tab_name = false
+confirm_close = true
+
+[keys]
+# Prefix remains available for secondary commands (prefix+g goto, prefix+w workspaces, prefix+e vim scrollback)
+prefix = "ctrl+b"
+
+# Tabs (matches Ghostty Alt bindings)
+new_tab = "alt+n"
+close_tab = "alt+shift+w"
+previous_tab = "alt+h"
+next_tab = "alt+l"
+switch_tab = "alt+1..9"
+
+# Panes & splits (matches Ghostty Alt+Shift / Alt+W bindings)
+focus_pane_left = "alt+shift+h"
+focus_pane_down = "alt+shift+j"
+focus_pane_up = "alt+shift+k"
+focus_pane_right = "alt+shift+l"
+split_vertical = "alt+shift+v"
+split_horizontal = "alt+shift+s"
+zoom = "alt+shift+m"
+close_pane = "alt+w"
+
+# Pane resize (matches Ghostty Ctrl+Shift+Alt bindings)
+resize_pane_left = "ctrl+shift+alt+h"
+resize_pane_down = "ctrl+shift+alt+j"
+resize_pane_up = "ctrl+shift+alt+k"
+resize_pane_right = "ctrl+shift+alt+l"
+
+# Popup terminals (no extra tabs left behind)
+[[keys.command]]
+key = "alt+t"
+type = "popup"
+command = "fish"
+width = "85%"
+height = "80%"
+
+[[keys.command]]
+key = "alt+u"
+type = "popup"
+command = "fish -ic 'nh-os; echo; read -P \"Press Enter to close...\"'"
+width = "85%"
+height = "80%"

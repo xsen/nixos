@@ -14,6 +14,11 @@ in
     ".config/zed/tasks.json".source =
       config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/zed/tasks.json";
 
+    ".config/ghostty/herdr.conf".source =
+      config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/ghostty/herdr.conf";
+    ".config/herdr/config.toml".source =
+      config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/herdr/config.toml";
+
     ".local/share/vicinae/extensions/cheatsheet".source =
       config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/vicinae/extensions/cheatsheet";
 
