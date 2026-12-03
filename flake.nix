@@ -57,14 +57,42 @@
       system = "x86_64-linux";
       username = "evgeny";
 
+      insecurePolicy = builtins.fromJSON (builtins.readFile ./insecure-cves.json);
+      allowedByPackage = builtins.foldl' (
+        acc: entry:
+        let
+          pkgName = entry.package;
+          prev = acc.${pkgName} or [ ];
+        in
+        acc // { ${pkgName} = prev ++ [ entry.cve ]; }
+      ) { } (insecurePolicy.allowed or [ ]);
+
+      auditInsecure = builtins.getEnv "NH_CHECK_AUDIT" == "1";
+
       pkgs = import nixpkgs {
         inherit system;
         config = {
           allowUnfree = true;
-          permittedInsecurePackages = [
-            "qtwebengine-5.15.19"
-            "beekeeper-studio-6.1.4"
-          ];
+          allowInsecurePredicate =
+            pkg:
+            let
+              pname = pkg.pname or (builtins.parseDrvName pkg.name).name;
+              version = pkg.version or (builtins.parseDrvName pkg.name).version;
+              vulns = pkg.meta.knownVulnerabilities or [ ];
+              allowedCves = allowedByPackage.${pname} or [ ];
+              isAllowed = vulns != [ ] && builtins.all (v: builtins.elem v allowedCves) vulns;
+            in
+            if auditInsecure then
+              builtins.trace (
+                "NH_CHECK_INSECURE:"
+                + builtins.toJSON {
+                  package = pname;
+                  inherit version vulns;
+                  name = pkg.name;
+                }
+              ) true
+            else
+              isAllowed;
         };
         overlays = [
           (import ./overlays.nix { inherit inputs; })

@@ -1,3 +1,5 @@
 .idea
 .nix-config
 result*
+__pycache__/
+*.py[cod]

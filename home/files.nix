@@ -68,6 +68,10 @@ in
       source = ./scripts/hypridle.sh;
       executable = true;
     };
+    ".scripts/nh-check" = {
+      source = ./scripts/nh-check.py;
+      executable = true;
+    };
 
     ".local/bin/ai-local" = {
       source = ./scripts/ai-local.sh;
