@@ -11,11 +11,19 @@ new_cwd = "follow"
 [ui]
 hide_tab_bar_when_single_tab = true
 prompt_new_tab_name = false
+prompt_new_workspace_name = true
 confirm_close = true
 
 [keys]
 # Prefix remains available for secondary commands (prefix+g goto, prefix+w workspaces, prefix+e vim scrollback)
 prefix = "ctrl+b"
+
+# Workspaces (Vim vertical/picker bindings without prefix)
+new_workspace = "alt+shift+n"
+previous_workspace = "alt+k"
+next_workspace = "alt+j"
+workspace_picker = "alt+g"
+switch_workspace = "ctrl+alt+1..9"
 
 # Tabs (matches Ghostty Alt bindings)
 new_tab = "alt+n"

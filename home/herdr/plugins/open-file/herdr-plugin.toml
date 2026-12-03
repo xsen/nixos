@@ -1,0 +1,17 @@
+id = "local.open-file"
+name = "Open File in Zed"
+version = "0.1.0"
+min_herdr_version = "0.9.0"
+description = "Open clicked file:// links in Zed"
+platforms = ["linux"]
+
+[[actions]]
+id = "open-in-zed"
+title = "Open file in Zed"
+command = ["/run/current-system/sw/bin/python3", "open-file.py"]
+
+[[link_handlers]]
+id = "file-to-zed"
+title = "Open file:// link in Zed"
+pattern = "^(?:file|zed)://"
+action = "open-in-zed"
