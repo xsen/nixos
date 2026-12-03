@@ -77,10 +77,10 @@ in
     ];
   });
 
-  # Fix Hyprland >= 0.54/0.56 Lua dispatch protocol support for workspaces click/scroll
+  # Fix Waybar 0.16.0 custom module alignment regression (Alexays/Waybar#5338)
   waybar = prev.waybar.overrideAttrs (oldAttrs: {
     patches = (oldAttrs.patches or [ ]) ++ [
-      ./patches/waybar-hyprland-lua-ipc.patch
+      ./patches/waybar-custom-label-fill.patch
     ];
   });
 }
