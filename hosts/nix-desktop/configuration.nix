@@ -16,7 +16,6 @@
     ../../modules/games.nix
     ../../modules/packages.nix
     ../../modules/core.nix
-    ../../modules/waydroid.nix
   ];
 
   boot = {
@@ -86,6 +85,27 @@
   };
 
   services.xserver.videoDrivers = [ "nvidia" ];
+
+  # Compressed RAM swap first, backed by a small emergency disk swapfile
+  zramSwap = {
+    enable = true;
+    algorithm = "zstd";
+    memoryPercent = 50;
+    priority = 100;
+  };
+
+  swapDevices = [
+    {
+      device = "/var/lib/swapfile";
+      size = 8192;
+      priority = 10;
+    }
+  ];
+
+  boot.kernel.sysctl = {
+    "vm.swappiness" = 10;
+    "vm.page-cluster" = 0;
+  };
 
   environment.sessionVariables = {
     LIBVA_DRIVER_NAME = "nvidia";

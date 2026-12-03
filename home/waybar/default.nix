@@ -31,7 +31,7 @@ in
     playerctl
     pamixer
     cava
-    nvtopPackages.full
+    nvtop
     pavucontrol
     gsimplecal
   ];

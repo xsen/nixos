@@ -52,7 +52,6 @@
     libva-utils
     vulkan-tools
     nextcloud-client
-    yandex-disk
     yandex-browser-stable
     hyprcursor
     hyprsunset
@@ -79,8 +78,12 @@
     nh
     # openshot-qt
     ffmpeg_6-full
-    (obsidian.override (old: {
+    # Pin Electron 43 for Obsidian 1.15.1: Electron 45 omits details.frame on worker
+    # webRequest.onBeforeRequest (app://obsidian.md/worker.js), crashing main.js.
+    # Remove once Obsidian handles missing details.frame or nixpkgs pins a compatible Electron.
+    (obsidian.override {
+      electron = electron_43;
       commandLineArgs = "--disable-gpu-compositing";
-    }))
+    })
   ];
 }

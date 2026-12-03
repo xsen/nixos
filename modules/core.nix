@@ -12,16 +12,16 @@
         "nix-command"
       ];
       substituters = [
-        "https://cache.nixos.org"
-        "https://hyprland.cachix.org"
         "https://mirror.yandex.ru/nixos"
+        "https://cache.nixos.org"
+        "https://cache.nixos-cuda.org"
+        "https://hyprland.cachix.org"
         "https://nix-community.cachix.org"
-        "https://cuda-maintainers.cachix.org"
       ];
       trusted-public-keys = [
+        "cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M="
         "hyprland.cachix.org-1:a7pgxzMz7+chwVL3/pzj6jIBMioiJM7ypFP8PwtkuGc="
         "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
-        "cuda-maintainers.cachix.org-1:0dq3bujKpuEPMAL6K3UID8B4JHiDncSrxVOKZm5JwLg="
       ];
     };
   };
