@@ -1,5 +1,5 @@
 {
-  "agentMode": "accept-edits",
+  "agentMode": "auto",
   "allowNonWorkspaceAccess": true,
   "editor": "zed --wait",
   "editorMode": "vim",
@@ -84,6 +84,9 @@
       "command(pytest)",
       "command(eslint)",
       "command(prettier)",
+      "command(opencode)",
+      "command(timeout 900 opencode)",
+      "command(ai-local)",
       "mcp(chrome_devtools/*)",
       "mcp(chrome-devtools/*)",
       "mcp(playwright/*)",
