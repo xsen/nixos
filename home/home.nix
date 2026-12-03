@@ -92,6 +92,38 @@
           ln -sf "${./images/wallpaper-default.png}" ~/.wallpapers/current.png
         fi
       '';
+
+      setupAntigravityCliSettings = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+        if [ -z "''${DRY_RUN:-}" ]; then
+          (
+            target="$HOME/.gemini/antigravity-cli/settings.json"
+            template="${./antigravity/cli-settings.json}"
+            mkdir -p "$HOME/.gemini/antigravity-cli"
+
+            tmp_existing="$(mktemp)"
+            tmp_out="$(mktemp "$HOME/.gemini/antigravity-cli/settings.json.tmp.XXXXXX")"
+            trap 'rm -f "$tmp_existing" "$tmp_out"' EXIT
+
+            if [ -e "$target" ] && ${pkgs.jq}/bin/jq -e 'type == "object"' "$target" >/dev/null 2>&1; then
+              cp "$target" "$tmp_existing"
+            else
+              printf '{}\n' > "$tmp_existing"
+            fi
+
+            if ${pkgs.jq}/bin/jq -n \
+              --slurpfile template "$template" \
+              --slurpfile existing "$tmp_existing" \
+              '($existing[0] // {}) as $cur
+               | $template[0]
+               | if ($cur.trustedWorkspaces | type) == "array" then .trustedWorkspaces = $cur.trustedWorkspaces else . end
+               | if ($cur.model | type) == "string" and ($cur.model | length) > 0 then .model = $cur.model else . end' \
+              > "$tmp_out" && [ -s "$tmp_out" ]; then
+              chmod 600 "$tmp_out"
+              mv -f "$tmp_out" "$target"
+            fi
+          )
+        fi
+      '';
     };
     sessionVariables = {
       EDITOR = "vim";

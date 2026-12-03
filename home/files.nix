@@ -38,10 +38,6 @@ in
       source = config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/antigravity/settings.json";
       force = true;
     };
-    ".gemini/antigravity-cli/settings.json" = {
-      source = config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/antigravity/cli-settings.json";
-      force = true;
-    };
     ".gemini/antigravity-cli/mcp_config.json" = {
       source = config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/antigravity/mcp_config.json";
       force = true;
