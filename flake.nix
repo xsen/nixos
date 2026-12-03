@@ -4,7 +4,6 @@
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
     nixpkgs-master.url = "github:nixos/nixpkgs/master";
-    antigravity-cli.url = "github:xsen/antigravity-cli-nix";
     catppuccin = {
       url = "github:catppuccin/nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -44,7 +43,6 @@
       self,
       nix-ld,
       nixpkgs,
-      antigravity-cli,
       nixpkgs-master,
       catppuccin,
       home-manager,

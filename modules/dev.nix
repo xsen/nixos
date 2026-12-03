@@ -41,7 +41,6 @@ in
     php83
     php83Packages.composer
     antigravity-ide
-    antigravity-cli
     nodejs
     bun
     pkg-config
