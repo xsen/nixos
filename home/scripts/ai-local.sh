@@ -14,18 +14,10 @@ fi
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/local-ai"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/local-ai"
 
-MODELS_DIR="$DATA_DIR/models"
-BIN_DIR="$DATA_DIR/bin/llama-vulkan/llama-b10679"
-SERVER_BIN="$BIN_DIR/llama-server"
-
 POLY_REPO_URL="https://github.com/VecSzn/PolyStrata.git"
 POLY_DIR="$DATA_DIR/polystrata"
 POLY_DATA_DIR="$DATA_DIR/polystrata-data"
-POLY_DEFAULT_QUANT_QWEN36="${POLY_QUANT:-UD-Q4_K_M}"
-POLY_DEFAULT_QUANT_TIEL="${POLY_QUANT:-UD-Q4_K_XL}"
-POLY_DEFAULT_QUANT_INKLING="${POLY_QUANT:-UD-Q4_K_XL}"
 POLY_DEFAULT_QUANT_CODER="${POLY_QUANT:-IQ1_M}"
-POLY_DEFAULT_QUANT_GYRO="${POLY_QUANT:-Gyro-M}"
 POLY_CTX="${POLY_CTX:-65536}"
 POLY_VRAM_RESERVE_MIB="${POLY_VRAM_RESERVE_MIB:-768}"
 POLY_START_TIMEOUT="180"
@@ -38,73 +30,15 @@ NINFER_START_TIMEOUT="90"
 
 PID_FILE="$STATE_DIR/server.pid"
 LEGACY_PID_FILE="$STATE_DIR/llama_server.pid"
-LLAMA_LOG_FILE="$STATE_DIR/llama_server.log"
 POLY_LOG_FILE="$STATE_DIR/polystrata.log"
 CURRENT_MODE_FILE="$STATE_DIR/current_mode"
 CURRENT_ENGINE_FILE="$STATE_DIR/current_engine"
 OPENCODE_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
 
-DEFAULT_MODEL="Qwen3.8-27B-UD-Q4_K_M.gguf"
-MODEL_PATH="$MODELS_DIR/$DEFAULT_MODEL"
-
-# Server parameters
 HOST="127.0.0.1"
 PORT="18080"
-PARALLEL_SLOTS="1"
-CACHE_TYPE_K="q4_0"
-CACHE_TYPE_V="q4_0"
-THREADS="6"
-THREADS_BATCH="10"
-MODEL_ALIAS="qwen3.8-27b,qwen3.8-27b-short,qwen3.8-27b-long"
-LLAMA_START_TIMEOUT="90"
 
-# Qwen 3.8 Sampling Parameters
-TEMP="${LLAMA_TEMP:-0.7}"
-TOP_P="0.95"
-TOP_K="20"
-MIN_P="0.0"
-PRESENCE_PENALTY="${LLAMA_PRESENCE_PENALTY:-0.5}"
-REASONING_BUDGET="${LLAMA_REASONING_BUDGET:-4096}"
-
-mkdir -p "$DATA_DIR" "$MODELS_DIR" "$STATE_DIR"
-
-ensure_llama_binary() {
-    if [[ "${LLAMA_FORCE_VULKAN:-0}" != "1" ]] && command -v llama-server >/dev/null 2>&1; then
-        SERVER_BIN=$(command -v llama-server)
-        return 0
-    fi
-    if [[ ! -f "$SERVER_BIN" ]]; then
-        echo "📦 llama-server binary not found. Downloading optimized Vulkan release (b10679)..."
-        mkdir -p "$DATA_DIR/bin/llama-vulkan"
-        curl -sLf "https://github.com/ggml-org/llama.cpp/releases/download/b10679/llama-b10679-bin-ubuntu-vulkan-x64.tar.gz" | tar -xz -C "$DATA_DIR/bin/llama-vulkan"
-        chmod +x "$SERVER_BIN"
-        echo "✅ Binary ready at $SERVER_BIN"
-    fi
-}
-
-download_llama_model() {
-    local repo="${1:-unsloth/Qwen3.8-27B-GGUF}"
-    local file="${2:-$DEFAULT_MODEL}"
-    echo "============================================================"
-    echo "📥 Downloading Model: $repo"
-    echo "📄 File:             $file"
-    echo "📂 Destination:      $MODELS_DIR/$file"
-    echo "============================================================"
-
-    mkdir -p "$MODELS_DIR"
-    if command -v uv >/dev/null 2>&1; then
-        uv run --with huggingface_hub python -c "
-import sys
-from huggingface_hub import hf_hub_download
-hf_hub_download(repo_id=sys.argv[1], filename=sys.argv[2], local_dir=sys.argv[3])
-print('\n✅ Model downloaded successfully!')
-" "$repo" "$file" "$MODELS_DIR"
-    else
-        echo "⚠️ 'uv' not found, using curl to download model..."
-        local url="https://huggingface.co/$repo/resolve/main/$file"
-        curl -L -C - "$url" -o "$MODELS_DIR/$file"
-    fi
-}
+mkdir -p "$DATA_DIR" "$STATE_DIR"
 
 polystrata_root() {
     if [[ -d "$POLY_DIR/terminal" ]]; then
@@ -129,7 +63,7 @@ find_polystrata_python() {
 }
 
 find_polystrata_config() {
-    local family="${1:-tiel}"
+    local family="${1:-coder}"
     local root
     root=$(polystrata_root)
     local cfg=""
@@ -139,6 +73,13 @@ find_polystrata_config() {
         return 0
     fi
     return 1
+}
+
+polystrata_user_mode() {
+    case "$1" in
+        coder) echo "flash-coder" ;;
+        *)     echo "$1" ;;
+    esac
 }
 
 setup_polystrata() {
@@ -168,7 +109,7 @@ setup_polystrata() {
     echo "============================================================"
 
     if [[ ! -d "$POLY_DIR/.git" ]]; then
-        echo "📥 Cloning VecSzn/PolyStrata..."
+        echo "📥 Cloning PolyStrata..."
         git clone --depth 1 "$POLY_REPO_URL" "$POLY_DIR"
     else
         echo "🔄 Updating PolyStrata repository..."
@@ -196,14 +137,6 @@ setup_polystrata() {
     user_mode=$(polystrata_user_mode "$family")
     echo ""
     echo "✅ PolyStrata setup complete! Start it with: ai-local $user_mode"
-}
-
-polystrata_user_mode() {
-    case "$1" in
-        coder) echo "flash-coder" ;;
-        gyro)  echo "flash-gyro" ;;
-        *)     echo "$1" ;;
-    esac
 }
 
 update_opencode_config() {
@@ -259,7 +192,7 @@ find_server_pids() {
             pid=$(cat "$f" 2>/dev/null || true)
             if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && [[ -r "/proc/$pid/cmdline" ]]; then
                 cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)
-                if [[ "$cmdline" =~ (llama-server|ninfer-serve|serve/server\.py|strata) ]]; then
+                if [[ "$cmdline" =~ (ninfer-serve|serve/server\.py|strata) ]]; then
                     pids+="$pid "
                 fi
             fi
@@ -267,7 +200,7 @@ find_server_pids() {
     done
 
     local matched
-    matched=$(pgrep -u "$CURRENT_USER" -f "(llama-server|ninfer-serve|serve/server\.py|strata.*--serve).*--port[= ]$PORT" 2>/dev/null || true)
+    matched=$(pgrep -u "$CURRENT_USER" -f "(ninfer-serve|serve/server\.py|strata.*--serve).*--port[= ]$PORT" 2>/dev/null || true)
     for pid in $matched; do
         [[ "$pid" == "$$" || "$pid" == "$PPID" ]] && continue
         comm=$(cat "/proc/$pid/comm" 2>/dev/null || true)
@@ -387,92 +320,18 @@ wait_for_ready() {
     fi
 }
 
-start_llama_server() {
-    local ctx_size="$1"
-    local gpu_layers="$2"
-
-    ensure_llama_binary
-
-    if [[ ! -f "$MODEL_PATH" ]]; then
-        echo "❌ Error: Model file not found at $MODEL_PATH"
-        echo "💡 Run 'ai-local download' to download the default model."
-        exit 1
-    fi
-
-    if is_server_running; then
-        local pid
-        pid=$(find_server_pids | head -n 1)
-        echo "⚠️ Local AI server is already running with PID $pid"
-        return 0
-    fi
-
-    echo "============================================================"
-    echo "🚀 Starting llama-server (Qwen 3.8 27B)"
-    echo "============================================================"
-    echo "📦 Model:          $DEFAULT_MODEL"
-    echo "🔧 Binary:         $SERVER_BIN"
-    echo "🌐 Endpoint:       http://$HOST:$PORT/v1"
-    echo "🧠 Context:        $ctx_size tokens"
-    local llama_ld="/run/opengl-driver/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    if [[ "$SERVER_BIN" == "$BIN_DIR/"* ]]; then
-        llama_ld="$BIN_DIR:$llama_ld"
-    fi
-
-    local help_text
-    help_text=$(env LD_LIBRARY_PATH="$llama_ld" "$SERVER_BIN" --help 2>&1 || true)
-    local -a extra_args=()
-    if grep -qE -- '--fit([[:space:]]|$)' <<< "$help_text"; then
-        extra_args+=(--fit on --fit-target 1024 --fit-ctx "$ctx_size")
-        echo "🎮 GPU Offload:    $gpu_layers layers (fit=on)"
+spawn_detached() {
+    local log_file="$1"
+    local ld_path="$2"
+    shift 2
+    if command -v systemd-run >/dev/null 2>&1 && systemd-run --user --scope --quiet true >/dev/null 2>&1; then
+        setsid -f systemd-run --user --scope --quiet \
+            --working-directory="$PWD" \
+            --description="Local AI inference daemon" \
+            -- env LD_LIBRARY_PATH="$ld_path" "$@" < /dev/null > "$log_file" 2>&1
     else
-        if [[ "$gpu_layers" == "auto" ]]; then
-            gpu_layers="42"
-        fi
-        echo "🎮 GPU Offload:    $gpu_layers layers"
+        env LD_LIBRARY_PATH="$ld_path" setsid -f "$@" < /dev/null > "$log_file" 2>&1
     fi
-    echo "🗄️ KV Cache:       $CACHE_TYPE_K / $CACHE_TYPE_V"
-    echo "📝 Logs:           $LLAMA_LOG_FILE"
-    echo "============================================================"
-
-    if [[ "${LLAMA_MTP:-1}" == "1" ]] && grep -q -- 'draft-mtp' <<< "$help_text"; then
-        extra_args+=(--spec-type draft-mtp --spec-draft-n-max "${LLAMA_MTP_MAX:-2}")
-    fi
-    if grep -q -- '--presence-penalty' <<< "$help_text"; then
-        extra_args+=(--presence-penalty "$PRESENCE_PENALTY")
-    fi
-    if [[ "$REASONING_BUDGET" != "-1" ]] && grep -q -- '--reasoning-budget' <<< "$help_text"; then
-        extra_args+=(--reasoning-budget "$REASONING_BUDGET")
-        if grep -q -- '--reasoning-budget-message' <<< "$help_text"; then
-            extra_args+=(--reasoning-budget-message $'\nTime to stop thinking and call tools or answer concisely.')
-        fi
-    fi
-
-    env LD_LIBRARY_PATH="$llama_ld" setsid -f "$SERVER_BIN" \
-        --model "$MODEL_PATH" \
-        --alias "$MODEL_ALIAS" \
-        --host "$HOST" \
-        --port "$PORT" \
-        --ctx-size "$ctx_size" \
-        --parallel "$PARALLEL_SLOTS" \
-        --n-gpu-layers "$gpu_layers" \
-        --flash-attn on \
-        --cache-type-k "$CACHE_TYPE_K" \
-        --cache-type-v "$CACHE_TYPE_V" \
-        --temp "$TEMP" \
-        --top-p "$TOP_P" \
-        --top-k "$TOP_K" \
-        --min-p "$MIN_P" \
-        --threads "$THREADS" \
-        --threads-batch "$THREADS_BATCH" \
-        --metrics \
-        "${extra_args[@]}" \
-        < /dev/null > "$LLAMA_LOG_FILE" 2>&1
-
-    local srv_pid
-    srv_pid=$(capture_daemon_pid "llama-server.*--port[= ]$PORT" "$LLAMA_LOG_FILE" "llama-server")
-
-    echo "llama" > "$CURRENT_ENGINE_FILE"
-    wait_for_ready "$srv_pid" "$LLAMA_START_TIMEOUT" "$LLAMA_LOG_FILE" "llama-server"
 }
 
 polystrata_config_ctx() {
@@ -493,10 +352,9 @@ polystrata_config_ctx() {
             else
               empty
             end
-          ] | last)
-          // .max_context // .context // ""
+          ] | first) // .max_context // .context // empty
         ' "$cfg" 2>/dev/null || true)
-        if [[ -n "$parsed" && "$parsed" != "null" ]]; then
+        if [[ "$parsed" =~ ^[0-9]+$ ]]; then
             echo "$parsed"
             return 0
         fi
@@ -507,24 +365,21 @@ polystrata_config_ctx() {
 prepare_polystrata_config() {
     local poly_cfg="$1"
     local family="$2"
-    local req_ctx="${3:-}"
-    if [[ -z "$req_ctx" ]] || ! command -v jq >/dev/null 2>&1; then
-        echo "$poly_cfg"
-        return 0
-    fi
+    local target_ctx="${3:-}"
     local base_ctx
-    base_ctx=$(polystrata_config_ctx "$poly_cfg" "")
-    if [[ "$base_ctx" == "$req_ctx" ]]; then
+    base_ctx=$(polystrata_config_ctx "$poly_cfg" "$POLY_CTX")
+
+    if [[ -z "$target_ctx" || "$target_ctx" == "$base_ctx" ]] || ! command -v jq >/dev/null 2>&1; then
         echo "$poly_cfg"
         return 0
     fi
-    local runtime_cfg="$STATE_DIR/strata-${family}-${req_ctx}.json"
+
+    local runtime_cfg="$STATE_DIR/strata-${family}-${target_ctx}.json"
     local tmp_cfg
     tmp_cfg=$(mktemp "${runtime_cfg}.XXXXXX")
-    if jq --arg ctx "$req_ctx" '
+    if jq --arg ctx "$target_ctx" '
       .args = (
-        reduce (.args // [])[] as $item (
-          {out: [], skip: false};
+        reduce (.args // [])[] as $item ({"skip": false, "out": []};
           if .skip then
             .skip = false
           elif ($item == "--max-context" or $item == "--context") then
@@ -549,7 +404,7 @@ prepare_polystrata_config() {
 }
 
 start_polystrata_server() {
-    local family="${1:-tiel}"
+    local family="${1:-coder}"
     local requested_ctx="${2:-}"
     local poly_root poly_py poly_cfg server_py launch_cfg
     poly_root=$(polystrata_root)
@@ -588,12 +443,11 @@ start_polystrata_server() {
 
     (
         cd "$poly_root"
-        LD_LIBRARY_PATH="/run/opengl-driver/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-            setsid -f "$poly_py" "$server_py" \
+        spawn_detached "$POLY_LOG_FILE" "/run/opengl-driver/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            "$poly_py" "$server_py" \
             --engine strata \
             --config "$launch_cfg" \
-            --port "$PORT" \
-            < /dev/null > "$POLY_LOG_FILE" 2>&1
+            --port "$PORT"
     )
 
     local srv_pid
@@ -615,22 +469,16 @@ find_ninfer_serve() {
 
 ninfer_profile_spec() {
     local name="$1"
+    local m_repo="WaveCut/Qwen4-35B-A3B-UD-Q4_K_M-NInfer-v3"
+    local m_file="Qwen4-35B-A3B-UD-Q4_K_M-ninfer-v3.ninfer"
+    local ng_pair="WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3:Qwen4-35B-A3B-ngram-table-Q8_0-ninfer-v3.ninfer"
+    local base_args="--expert-residency host --expert-host-mib 20480 --host-cache-mib 1024 --kv-dtype rk4v4"
     case "$name" in
-        bonsai25)
-            echo "WaveCut/Ternary-Bonsai-2.5-27B-PQ2_0-NInfer-v3|Ternary-Bonsai-2.5-27B-PQ2_0-ninfer-v3.ninfer||||--kv-dtype rk4v4 --gdn-state-fp16 --spec mtp --draft-tokens 3"
+        qwen4)
+            echo "$m_repo|$m_file|$ng_pair|$base_args"
             ;;
-        looped-bonsai25)
-            echo "WaveCut/Ternary-Bonsai-2.5-27B-PQ2_0-NInfer-v3|Ternary-Bonsai-2.5-27B-PQ2_0-ninfer-v3.ninfer|WaveCut/Looped-Qwen3.8-27B-Adapter-NInfer-v3|Looped-Qwen3.8-27B-v3.1.2-adapter-ninfer-v3.ninfer||--kv-dtype rk4v4 --gdn-state-fp16 --spec mtp --draft-tokens 3"
-            ;;
-        inkling)
-            echo "WaveCut/Inkling-2-Mini-UD-IQ4_XS-NInfer-v3|Inkling-2-Mini-UD-IQ4_XS-ninfer-v3.ninfer||||--expert-residency host"
-            ;;
-        inkling-rk4)
-            echo "WaveCut/Inkling-2-Mini-UD-IQ4_XS-NInfer-v3|Inkling-2-Mini-UD-IQ4_XS-ninfer-v3.ninfer||||--expert-residency host --kv-dtype rk4v4"
-            ;;
-        flash-q2)
-            # Flash-Next host residency (>27 GiB mlock) causes OOM on 31 GiB RAM; keep disk residency.
-            echo "WaveCut/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-NInfer-v3|Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-ninfer-v3.ninfer|||WaveCut/Qwen3.8-Flash-Next-ngram-table-NInfer-v3:Qwen3.8-Flash-Next-ngram-table-IQ4_NL-ninfer-v3.ninfer|--expert-residency disk --kv-dtype int8 --spec dflash2 --draft-tokens 4 --draft-min-p 0.7"
+        qwen4-xhigh)
+            echo "$m_repo|$m_file|$ng_pair|$base_args --default-reasoning-effort xhigh --default-thinking-budget 6144 --post-thinking --reasoning-loop conclude"
             ;;
         *)
             return 1
@@ -640,18 +488,21 @@ ninfer_profile_spec() {
 
 ninfer_setup_cmd() {
     case "$1" in
-        bonsai25)        echo "setup-ninfer-bonsai" ;;
-        looped-bonsai25) echo "setup-ninfer-looped" ;;
-        inkling|inkling-rk4) echo "setup-ninfer-inkling" ;;
-        *)               echo "setup-ninfer-$1" ;;
+        qwen4|qwen4-xhigh) echo "setup-ninfer-qwen4" ;;
+        *)                 echo "setup-ninfer-$1" ;;
     esac
+}
+
+ninfer_file_ready() {
+    local path="$1"
+    [[ -f "$path" && ! -f "$path.aria2" && ! -f "$path.part" ]]
 }
 
 require_ninfer_artifact() {
     local label="$1"
     local path="$2"
     local setup_cmd="$3"
-    if [[ ! -f "$path" || -f "$path.aria2" || -f "$path.part" ]]; then
+    if ! ninfer_file_ready "$path"; then
         echo "❌ $label artifact missing or incomplete: $path"
         echo "💡 Run 'ai-local $setup_cmd' first."
         exit 1
@@ -666,7 +517,7 @@ download_ninfer_artifact() {
     local -a aria_opts=(-x16 -s16 -k1M -c --file-allocation=none --console-log-level=notice --summary-interval=15)
 
     mkdir -p "$NINFER_MODELS_DIR"
-    if [[ -f "$target" && ! -f "$target.aria2" && ! -f "$target.part" ]]; then
+    if ninfer_file_ready "$target"; then
         echo "✅ Already downloaded: $target"
         return 0
     fi
@@ -697,12 +548,9 @@ setup_ninfer() {
         exit 1
     fi
 
-    local m_repo m_file a_repo a_file ng_pair _extra
-    IFS='|' read -r m_repo m_file a_repo a_file ng_pair _extra <<< "$spec"
+    local m_repo m_file ng_pair _extra
+    IFS='|' read -r m_repo m_file ng_pair _extra <<< "$spec"
     download_ninfer_artifact "$m_repo" "$m_file"
-    if [[ -n "$a_repo" && -n "$a_file" ]]; then
-        download_ninfer_artifact "$a_repo" "$a_file"
-    fi
     if [[ -n "$ng_pair" ]]; then
         download_ninfer_artifact "${ng_pair%%:*}" "${ng_pair#*:}"
     fi
@@ -727,8 +575,8 @@ start_ninfer_server() {
         exit 1
     fi
 
-    local m_repo m_file a_repo a_file ng_pair extra_flags setup_cmd
-    IFS='|' read -r m_repo m_file a_repo a_file ng_pair extra_flags <<< "$spec"
+    local m_repo m_file ng_pair extra_flags setup_cmd
+    IFS='|' read -r m_repo m_file ng_pair extra_flags <<< "$spec"
     setup_cmd=$(ninfer_setup_cmd "$profile")
     local model_path="$NINFER_MODELS_DIR/$m_file"
     require_ninfer_artifact "Model" "$model_path" "$setup_cmd"
@@ -742,11 +590,6 @@ start_ninfer_server() {
         --kv-capacity "$ctx_size"
         --request-log-jsonl "$NINFER_REQ_LOG_FILE"
     )
-    if [[ -n "$a_file" ]]; then
-        local adapter_path="$NINFER_MODELS_DIR/$a_file"
-        require_ninfer_artifact "Loop adapter" "$adapter_path" "$setup_cmd"
-        cmd_args+=(--loop-adapter "$adapter_path")
-    fi
     if [[ -n "$ng_pair" ]]; then
         local ng_file="${ng_pair#*:}"
         local ng_path="$NINFER_MODELS_DIR/$ng_file"
@@ -775,8 +618,8 @@ start_ninfer_server() {
     echo "📝 Logs:           $NINFER_LOG_FILE"
     echo "============================================================"
 
-    env LD_LIBRARY_PATH="/run/opengl-driver/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-        setsid -f "$ninfer_bin" "${cmd_args[@]}" < /dev/null > "$NINFER_LOG_FILE" 2>&1
+    spawn_detached "$NINFER_LOG_FILE" "/run/opengl-driver/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+        "$ninfer_bin" "${cmd_args[@]}"
 
     local srv_pid
     srv_pid=$(capture_daemon_pid "ninfer-serve.*--port[= ]$PORT" "$NINFER_LOG_FILE" "NInfer-all")
@@ -788,47 +631,23 @@ start_ninfer_server() {
 get_profile_params() {
     local mode="$1"
     case "$mode" in
-        tiel|tiel-coder|coder)
-            echo "polystrata:tiel|tiel-coder-35b-a3b|$POLY_CTX|0|Tiel Coder 35B-A3B (PolyStrata)|MoE 35B-A3B Coding Agent (Ornith 1.5)|tiel"
+        ninfer-qwen4|qwen4|qwen4-128|fast)
+            echo "ninfer:qwen4|qwen4-35b-a3b|131072|Qwen4 35B-A3B UD-Q4_K_M 128k (NInfer)|MoE 35B-A3B Host + rk4v4 128k · ~105.5-113.9 tok/s (0% drop)|ninfer-qwen4"
             ;;
-        qwen|qwen-32|qwen32|32k|32|short|min|task|27b)
-            echo "llama|qwen3.8-27b|32768|auto|Qwen 3.8 27B (32k)|32k Context · Dense 27B · Auto Fit VRAM|qwen-32"
+        ninfer-qwen4-xhigh|qwen4-xhigh|qwen4-128-xhigh|fast-xhigh)
+            echo "ninfer:qwen4-xhigh|qwen4-35b-a3b-xhigh|131072|Qwen4 35B-A3B xhigh 128k (NInfer)|MoE 35B-A3B Host + rk4v4 + xhigh(6k) + post-thinking|ninfer-qwen4-xhigh"
             ;;
-        qwen-64|qwen64|64k|64|medium)
-            echo "llama|qwen3.8-27b|65536|auto|Qwen 3.8 27B (64k)|64k Context · Dense 27B · Auto Fit VRAM|qwen-64"
+        ninfer-qwen4-64|qwen4-64)
+            echo "ninfer:qwen4|qwen4-35b-a3b|65536|Qwen4 35B-A3B UD-Q4_K_M 64k (NInfer)|MoE 35B-A3B Host + rk4v4 64k · Lighter RAM|ninfer-qwen4-64"
             ;;
-        qwen-128|qwen128|128k|128|long|deep|max|repo|project)
-            echo "llama|qwen3.8-27b|131072|auto|Qwen 3.8 27B (128k)|128k Context · Deep Context · Auto Fit VRAM|qwen-128"
+        ninfer-qwen4-64-xhigh|qwen4-64-xhigh)
+            echo "ninfer:qwen4-xhigh|qwen4-35b-a3b-xhigh|65536|Qwen4 35B-A3B xhigh 64k (NInfer)|MoE 35B-A3B Host + rk4v4 + xhigh(6k) + post-thinking 64k|ninfer-qwen4-64-xhigh"
             ;;
-        inkling|inkling-2|inkling-2-mini|ink)
-            echo "polystrata:inkling|inkling-2-mini|$POLY_CTX|0|Inkling 2 Mini (PolyStrata)|Looped MoE 26.4B-A3.4B · Deep Reasoning|inkling"
+        flash-coder|qwen38-coder|flash|coder)
+            echo "polystrata:coder|qwen3.8-flash-next-coder|65536|Qwen3.8-Flash-Next Coder 64k (PolyStrata)|Pruned 256-Expert MoE 64k · ~44.5-50.5 tok/s|flash-coder"
             ;;
-        flash-coder|qwen38-coder)
-            echo "polystrata:coder|qwen3.8-flash-next-coder|$POLY_CTX|0|Qwen3.8-Flash-Next Coder (PolyStrata)|Pruned 256-Expert MoE 64k · ~44.5-50.5 tok/s|flash-coder"
-            ;;
-        flash-coder-128|qwen38-coder-128|smart)
-            echo "polystrata:coder|qwen3.8-flash-next-coder|131072|0|Qwen3.8-Flash-Next Coder 128k (PolyStrata)|Pruned 256-Expert MoE 128k · ~37-41 tok/s|flash-coder-128"
-            ;;
-        flash-gyro|gyro|qwen38-gyro)
-            echo "polystrata:gyro|qwen3.8-flash-next-gyro|$POLY_CTX|0|Qwen3.8-Flash-Next Gyro (PolyStrata)|Full 512-Expert MoE (Trellis Quant)|flash-gyro"
-            ;;
-        qwen36|qwen3.6|35b|poly|polystrata)
-            echo "polystrata:qwen36|qwen3.6-35b-a3b|$POLY_CTX|0|Qwen 3.6 35B-A3B (PolyStrata)|MoE 35B-A3B · Fast Hybrid Offload|qwen36"
-            ;;
-        ninfer-bonsai|bonsai|bonsai25)
-            echo "ninfer:bonsai25|bonsai2.5-27b|65536|0|Ternary Bonsai 2.5 27B (NInfer)|PQ2_0 64k rk4v4 + MTP · ~144 tok/s|ninfer-bonsai"
-            ;;
-        ninfer-looped|looped-bonsai|looped)
-            echo "ninfer:looped-bonsai25|looped-bonsai2.5-27b|65536|0|Looped Bonsai 2.5 27B (NInfer)|PQ2_0 + Loop v3.1.2 64k rk4v4 + MTP · ~82 tok/s|ninfer-looped"
-            ;;
-        ninfer-inkling|ninfer-inkling-128|ink-ninfer|fast)
-            echo "ninfer:inkling|inkling-2-mini-ninfer|131072|0|Inkling 2 Mini IQ4_XS 128k (NInfer)|MoE 26.4B Host + Elastic mxfp8 128k · ~45.5-97.7 tok/s|ninfer-inkling"
-            ;;
-        ninfer-inkling-rk4|ink-ninfer-rk4)
-            echo "ninfer:inkling-rk4|inkling-2-mini-ninfer|131072|0|Inkling 2 Mini IQ4_XS 128k rk4v4 (NInfer)|MoE 26.4B Host + Elastic rk4v4 128k · ~54.7-80.2 tok/s|ninfer-inkling-rk4"
-            ;;
-        ninfer-flash-q2|flash-q2)
-            echo "ninfer:flash-q2|qwen3.8-flash-next|49152|0|Qwen3.8-Flash-Next Q2_0 (NInfer)|125B MoE Disk + DFlash2 48k int8 · ~22 tok/s|ninfer-flash-q2"
+        flash-coder-128|qwen38-coder-128|flash-128|smart)
+            echo "polystrata:coder|qwen3.8-flash-next-coder|131072|Qwen3.8-Flash-Next Coder 128k (PolyStrata)|Pruned 256-Expert MoE 128k · ~37-41 tok/s|flash-coder-128"
             ;;
         *)
             echo "unknown"
@@ -843,13 +662,12 @@ apply_mode() {
 
     if [[ "$params" == "unknown" ]]; then
         echo "❌ Unknown mode: $target_mode"
-        echo "Quick aliases:   fast -> ninfer-inkling, smart -> flash-coder-128"
-        echo "Available modes: fast, smart, flash-coder, flash-coder-128, ninfer-inkling, ninfer-inkling-rk4, qwen-32, qwen-64, qwen-128, tiel, inkling, flash-gyro, qwen36, ninfer-bonsai, ninfer-looped, ninfer-flash-q2"
+        echo "Available modes: fast (ninfer-qwen4), fast-xhigh (ninfer-qwen4-xhigh), ninfer-qwen4-64, ninfer-qwen4-64-xhigh, flash-coder, smart (flash-coder-128)"
         exit 1
     fi
 
-    local engine model_id ctx_size gpu_layers title desc norm_mode
-    IFS='|' read -r engine model_id ctx_size gpu_layers title desc norm_mode <<< "$params"
+    local engine model_id ctx_size title desc norm_mode
+    IFS='|' read -r engine model_id ctx_size title desc norm_mode <<< "$params"
 
     echo "============================================================"
     echo "🔄 Switching Local AI Mode to: $title"
@@ -870,11 +688,9 @@ apply_mode() {
                 ctx_size=$(polystrata_config_ctx "$cfg" "$ctx_size")
             fi
         fi
-    elif [[ "$engine" == ninfer:* ]]; then
+    else
         local ninfer_profile="${engine#ninfer:}"
         start_ninfer_server "$ninfer_profile" "$model_id" "$ctx_size"
-    else
-        start_llama_server "$ctx_size" "$gpu_layers"
     fi
 
     echo "$norm_mode" > "$CURRENT_MODE_FILE"
@@ -891,16 +707,14 @@ apply_mode() {
 }
 
 default_mode() {
-    if find_ninfer_serve >/dev/null 2>&1 && [[ -f "$NINFER_MODELS_DIR/Inkling-2-Mini-UD-IQ4_XS-ninfer-v3.ninfer" ]]; then
-        echo "ninfer-inkling"
+    if find_ninfer_serve >/dev/null 2>&1 \
+        && ninfer_file_ready "$NINFER_MODELS_DIR/Qwen4-35B-A3B-UD-Q4_K_M-ninfer-v3.ninfer" \
+        && ninfer_file_ready "$NINFER_MODELS_DIR/Qwen4-35B-A3B-ngram-table-Q8_0-ninfer-v3.ninfer"; then
+        echo "ninfer-qwen4"
     elif find_polystrata_config "coder" >/dev/null 2>&1; then
         echo "flash-coder"
-    elif find_polystrata_config "tiel" >/dev/null 2>&1; then
-        echo "tiel"
-    elif find_polystrata_config "qwen36" >/dev/null 2>&1; then
-        echo "qwen36"
     else
-        echo "qwen-32"
+        echo "ninfer-qwen4"
     fi
 }
 
@@ -909,7 +723,7 @@ read_current_mode() {
     if [[ -s "$CURRENT_MODE_FILE" ]]; then
         mode=$(tr -d '[:space:]' < "$CURRENT_MODE_FILE" 2>/dev/null || true)
     fi
-    if [[ -n "$mode" && "$mode" != "unknown" ]]; then
+    if [[ -n "$mode" && "$mode" != "unknown" && "$(get_profile_params "$mode")" != "unknown" ]]; then
         echo "$mode"
     else
         default_mode
@@ -960,22 +774,22 @@ cmd_mode() {
                 cur_norm="$cur"
             fi
             case "$cur_norm" in
-                tiel|inkling|flash-coder|flash-coder-128|flash-gyro|qwen36|ninfer-bonsai|ninfer-looped|ninfer-inkling|ninfer-inkling-rk4|ninfer-flash-q2)
-                    apply_mode "qwen-32"
+                ninfer-qwen4|ninfer-qwen4-64)
+                    apply_mode "ninfer-qwen4-xhigh"
                     ;;
-                qwen-32)
-                    apply_mode "qwen-64"
+                ninfer-qwen4-xhigh|ninfer-qwen4-64-xhigh)
+                    apply_mode "flash-coder"
                     ;;
-                qwen-64)
-                    apply_mode "qwen-128"
+                flash-coder)
+                    apply_mode "flash-coder-128"
                     ;;
                 *)
-                    apply_mode "$(default_mode)"
+                    apply_mode "ninfer-qwen4"
                     ;;
             esac
             ;;
         "")
-            echo "Usage: ai-local mode [fast|smart|tiel|inkling|flash-coder|flash-coder-128|flash-gyro|qwen36|ninfer-bonsai|ninfer-looped|ninfer-inkling|ninfer-inkling-rk4|ninfer-flash-q2|qwen-32|qwen-64|qwen-128|toggle]"
+            echo "Usage: ai-local mode [fast|fast-xhigh|ninfer-qwen4|ninfer-qwen4-xhigh|ninfer-qwen4-64|ninfer-qwen4-64-xhigh|flash-coder|smart|toggle]"
             exit 1
             ;;
         *)
@@ -1011,7 +825,7 @@ show_status() {
         if [[ $status_ok -eq 1 ]]; then
             local service="unknown" loaded="true" model_name="unknown" loaded_ctx="unknown"
             if command -v jq >/dev/null 2>&1; then
-                service=$(jq -r 'if .service then .service elif has("version") then "ninfer" else "llama.cpp" end' <<< "$health" 2>/dev/null || echo "unknown")
+                service=$(jq -r 'if .service then .service elif has("version") then "ninfer" else "unknown" end' <<< "$health" 2>/dev/null || echo "unknown")
                 loaded=$(jq -r 'if has("loaded") then .loaded else true end' <<< "$health" 2>/dev/null || echo "true")
                 if [[ "$service" == "strata" ]]; then
                     model_name=$(jq -r '.model // "unknown"' <<< "$health" 2>/dev/null || echo "unknown")
@@ -1046,18 +860,12 @@ show_status() {
         echo "🔴 Server Health:    Offline (Stopped)"
     fi
 
-    local poly_entry poly_label poly_family poly_cfg poly_found=0
-    for poly_entry in "Tiel:tiel" "Ink:inkling" "Coder:coder" "Gyro:gyro" "Qwen:qwen36"; do
-        poly_label="${poly_entry%%:*}"
-        poly_family="${poly_entry#*:}"
-        poly_cfg=$(find_polystrata_config "$poly_family" || true)
-        if [[ -n "$poly_cfg" ]]; then
-            printf '⚡ %-17s %s\n' "PolyStrata ${poly_label}:" "$(basename "$poly_cfg")"
-            poly_found=1
-        fi
-    done
-    if [[ $poly_found -eq 0 ]]; then
-        echo "⚡ PolyStrata:       Not installed (run 'ai-local setup-flash-coder')"
+    local poly_coder_cfg
+    poly_coder_cfg=$(find_polystrata_config "coder" || true)
+    if [[ -n "$poly_coder_cfg" ]]; then
+        echo "⚡ PolyStrata Coder: $(basename "$poly_coder_cfg")"
+    else
+        echo "⚡ PolyStrata Coder: Not installed (run 'ai-local setup-flash-coder')"
     fi
 
     local ninfer_bin
@@ -1073,14 +881,6 @@ show_status() {
         echo "⚙️  NInfer-all:       Not installed"
     fi
 
-    if [[ -f "$MODEL_PATH" ]]; then
-        local model_size
-        model_size=$(du -h "$MODEL_PATH" | cut -f1)
-        echo "📦 Dense 27B File:   $DEFAULT_MODEL ($model_size)"
-    else
-        echo "⚠️  Dense 27B File:   Not found (run 'ai-local download')"
-    fi
-
     if command -v nvidia-smi >/dev/null 2>&1; then
         local vram
         vram=$(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null || echo "N/A")
@@ -1093,12 +893,12 @@ show_status() {
     echo "🧠 System RAM:       $ram_line"
     echo "💾 Swap / zram:      $swap_line"
     echo "📂 Data Directory:   $DATA_DIR"
-    echo "💡 Quick Switch:     ai-local fast (ninfer-inkling) | ai-local smart (flash-coder-128)"
+    echo "💡 Quick Switch:     ai-local fast | fast-xhigh | flash-coder | smart"
     echo "============================================================"
 }
 
 tail_log() {
-    local engine="llama"
+    local engine="ninfer"
     if [[ -f "$CURRENT_ENGINE_FILE" ]]; then
         engine=$(cat "$CURRENT_ENGINE_FILE")
     fi
@@ -1110,20 +910,13 @@ tail_log() {
         fi
         echo "Tailing PolyStrata log from $POLY_LOG_FILE (Ctrl+C to exit)..."
         tail -f "$POLY_LOG_FILE"
-    elif [[ "$engine" == "ninfer" ]]; then
+    else
         if [[ ! -f "$NINFER_LOG_FILE" ]]; then
             echo "Log file does not exist yet at $NINFER_LOG_FILE"
             exit 1
         fi
         echo "Tailing NInfer-all log from $NINFER_LOG_FILE (Ctrl+C to exit)..."
         tail -f "$NINFER_LOG_FILE"
-    else
-        if [[ ! -f "$LLAMA_LOG_FILE" ]]; then
-            echo "Log file does not exist yet at $LLAMA_LOG_FILE"
-            exit 1
-        fi
-        echo "Tailing live token generation speed from $LLAMA_LOG_FILE (Ctrl+C to exit)..."
-        tail -f "$LLAMA_LOG_FILE" | grep --line-buffered -E "print_timing|launch_slot|stop processing"
     fi
 }
 
@@ -1148,90 +941,41 @@ main() {
         toggle)
             cmd_mode "toggle"
             ;;
-        setup-tiel|install-tiel)
-            shift
-            setup_polystrata "tiel" "$POLY_DEFAULT_QUANT_TIEL" "$@"
-            ;;
-        setup-inkling|install-inkling)
-            shift
-            setup_polystrata "inkling" "$POLY_DEFAULT_QUANT_INKLING" "$@"
-            ;;
         setup-flash-coder|install-flash-coder)
             shift
             setup_polystrata "coder" "$POLY_DEFAULT_QUANT_CODER" "$@"
             ;;
-        setup-flash-gyro|install-flash-gyro)
-            shift
-            setup_polystrata "gyro" "$POLY_DEFAULT_QUANT_GYRO" "$@"
-            ;;
-        setup-qwen36|install-qwen36)
-            shift
-            setup_polystrata "qwen36" "$POLY_DEFAULT_QUANT_QWEN36" "$@"
-            ;;
-        setup-ninfer-bonsai|install-ninfer-bonsai)
-            setup_ninfer "bonsai25"
-            ;;
-        setup-ninfer-looped|install-ninfer-looped)
-            setup_ninfer "looped-bonsai25"
-            ;;
-        setup-ninfer-inkling|install-ninfer-inkling)
-            setup_ninfer "inkling"
-            ;;
-        setup-ninfer-flash-q2|install-ninfer-flash-q2)
-            setup_ninfer "flash-q2"
+        setup-ninfer-qwen4|install-ninfer-qwen4)
+            setup_ninfer "qwen4"
             ;;
         status)
             show_status
-            ;;
-        download)
-            shift
-            download_llama_model "$@"
             ;;
         log|logs)
             tail_log
             ;;
         -h|--help|help)
-            echo "Local AI CLI & Daemon Controller (Tiel Coder 35B-A3B + Inkling 2 Mini + NInfer-all + Qwen 3.8 27B)"
+            echo "Local AI CLI & Daemon Controller (Qwen4-35B-A3B + Qwen3.8-Flash-Next Coder)"
             echo "Usage: ai-local [COMMAND] [ARGS]"
             echo ""
-            echo "Quick Aliases (Recommended):"
-            echo "  fast                        -> ninfer-inkling (Inkling 2 Mini IQ4_XS 128k, ~45.5-97.7 tok/s)"
-            echo "  smart                       -> flash-coder-128 (Qwen3.8-Flash-Next Coder 128k, ~37-41 tok/s)"
-            echo "  flash-coder                 Fastest smart mode (Qwen3.8-Flash-Next Coder 64k, ~44.5-50.5 tok/s)"
-            echo "  qwen-32 / qwen-64           Fallback dense Qwen 3.8 27B (llama.cpp)"
+            echo "Profiles:"
+            echo "  fast / ninfer-qwen4         Qwen4 35B-A3B UD-Q4_K_M · 128k (NInfer, ~105.5-113.9 tok/s)"
+            echo "  fast-xhigh / qwen4-xhigh    Qwen4 35B-A3B UD-Q4_K_M · 128k (xhigh + budget 6k + post-thinking)"
+            echo "  ninfer-qwen4-64             Qwen4 35B-A3B UD-Q4_K_M · 64k (lighter RAM)"
+            echo "  ninfer-qwen4-64-xhigh       Qwen4 35B-A3B UD-Q4_K_M · 64k (xhigh + budget 6k + lighter RAM)"
+            echo "  flash-coder                 Qwen3.8-Flash-Next Coder · 64k (PolyStrata, ~44.5-50.5 tok/s)"
+            echo "  smart / flash-coder-128     Qwen3.8-Flash-Next Coder · 128k (PolyStrata, ~37-41 tok/s)"
             echo ""
             echo "Commands:"
             echo "  status                      Show server health, context, VRAM, RAM and active mode"
-            echo "  setup-tiel [QUANT] [CTX]    Install PolyStrata + Tiel Coder 35B-A3B (default: UD-Q4_K_XL, 65536)"
-            echo "  setup-inkling [QUANT] [CTX] Install PolyStrata + Inkling 2 Mini (default: UD-Q4_K_XL, 65536)"
-            echo "  setup-flash-coder [Q] [CTX] Install PolyStrata + Qwen3.8-Flash-Next Coder (default: IQ1_M, 65536)"
-            echo "  setup-flash-gyro [Q] [CTX]  Install PolyStrata + Qwen3.8-Flash-Next Gyro (default: Gyro-M, 65536)"
-            echo "  setup-qwen36 [QUANT] [CTX]  Install PolyStrata + Qwen 3.6 35B-A3B (default: UD-Q4_K_M, 65536)"
-            echo "  setup-ninfer-bonsai         Download Ternary Bonsai 2.5 27B PQ2_0 for NInfer-all"
-            echo "  setup-ninfer-looped         Download Bonsai 2.5 + Looped Qwen3.8 v3.1.2 adapter for NInfer-all"
-            echo "  setup-ninfer-inkling        Download Inkling 2 Mini UD-IQ4_XS for NInfer-all"
-            echo "  setup-ninfer-flash-q2       Download Qwen3.8-Flash-Next Q2_0 + ngram table for NInfer-all"
             echo "  start [mode]                Start local AI server (default: last mode, else default_mode)"
             echo "  stop                        Stop local AI server daemon"
             echo "  restart                     Restart local AI server daemon"
-            echo "  tiel                        Tiel Coder 35B-A3B · 64k (fast MoE via PolyStrata)"
-            echo "  inkling                     Inkling 2 Mini · 64k (looped MoE via PolyStrata)"
-            echo "  flash-coder                 Qwen3.8-Flash-Next Coder · 64k (256-expert IQ1_M via PolyStrata, ~44.5-50.5 tok/s)"
-            echo "  flash-coder-128             Qwen3.8-Flash-Next Coder · 128k (alias: smart · ~37-41 tok/s)"
-            echo "  flash-gyro                  Qwen3.8-Flash-Next Gyro-M · 64k (512-expert TQ2_0 via PolyStrata)"
-            echo "  qwen36                      Qwen 3.6 35B-A3B · 64k (MoE via PolyStrata)"
-            echo "  ninfer-bonsai               Ternary Bonsai 2.5 27B PQ2_0 · 64k (NInfer-all, ~144 tok/s)"
-            echo "  ninfer-looped               Looped Bonsai 2.5 27B · 64k (NInfer-all, ~82 tok/s)"
-            echo "  ninfer-inkling              Inkling 2 Mini IQ4_XS · 128k (alias: fast · NInfer-all host mxfp8, ~45.5-97.7 tok/s)"
-            echo "  ninfer-inkling-rk4          Inkling 2 Mini IQ4_XS · 128k (NInfer-all host rk4v4, ~54.7-80.2 tok/s)"
-            echo "  ninfer-flash-q2             Qwen3.8-Flash-Next Q2_0 · 48k (NInfer-all disk, ~22 tok/s)"
-            echo "  qwen-32                     Qwen 3.8 27B · 32k (dense, max VRAM fit)"
-            echo "  qwen-64                     Qwen 3.8 27B · 64k (dense, medium context)"
-            echo "  qwen-128                    Qwen 3.8 27B · 128k (dense, deep context)"
-            echo "  mode [mode|toggle]"
-            echo "  toggle                      Cycle modes (default_mode -> qwen-32 -> qwen-64 -> qwen-128 -> default_mode)"
+            echo "  mode [mode|toggle]          Switch mode or toggle across active profiles"
+            echo "  toggle                      Cycle: ninfer-qwen4 -> ninfer-qwen4-xhigh -> flash-coder -> flash-coder-128"
+            echo "  setup-ninfer-qwen4          Download Qwen4-35B-A3B UD-Q4_K_M + Q8_0 ngram table"
+            echo "  setup-flash-coder [Q] [CTX] Install PolyStrata + Qwen3.8-Flash-Next Coder (default: IQ1_M, 65536)"
             echo "  log                         Tail active server log in real time"
-            echo "  download                    Download Qwen3.8-27B GGUF from HuggingFace"
             ;;
         *)
             if [[ "$(get_profile_params "$cmd")" != "unknown" ]]; then
