@@ -86,6 +86,8 @@
       "command(prettier)",
       "command(opencode)",
       "command(timeout 900 opencode)",
+      "command(pi)",
+      "command(timeout 900 pi)",
       "command(ai-local)",
       "mcp(chrome_devtools/*)",
       "mcp(chrome-devtools/*)",

@@ -23,14 +23,6 @@
       "args": [],
       "timeoutSeconds": 60
     },
-    "sequential-thinking": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@modelcontextprotocol/server-sequential-thinking"
-      ],
-      "timeoutSeconds": 60
-    },
     "figma": {
       "command": "npx",
       "args": [
