@@ -108,6 +108,7 @@ hl.config({
         vrr = 3,
         force_default_wallpaper = -1,
         disable_hyprland_logo = false,
+        allow_session_lock_restore = true,
     },
     group = {
         col = {
@@ -161,7 +162,7 @@ hl.bind(mainMod .. " + M", hl.dsp.exec_cmd("uwsm stop"))
 hl.bind(mainMod .. " + F", hl.dsp.window.float({ action = "toggle" }))
 hl.bind(mainMod .. " + W", hl.dsp.layout("togglesplit"))
 hl.bind(mainMod .. " + F11", hl.dsp.window.fullscreen())
-hl.bind(mainMod .. " + O", hl.dsp.exec_cmd("hyprlock"))
+hl.bind(mainMod .. " + O", hl.dsp.exec_cmd("pidof hyprlock || { hyprctl switchxkblayout all 0; exec hyprlock; }"), { locked = true })
 hl.bind(mainMod .. " + I", hl.dsp.exec_cmd("hypridle-toggle"))
 
 -- Mouse bindings

@@ -139,7 +139,10 @@
 
   security = {
     rtkit.enable = true;
-    pam.services.login.enableGnomeKeyring = true;
+    pam.services = {
+      login.enableGnomeKeyring = true;
+      hyprlock = { };
+    };
   };
 
   xdg.portal = {
