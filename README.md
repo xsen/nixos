@@ -4,7 +4,7 @@
 
 [![NixOS](https://img.shields.io/badge/NixOS-unstable-blue?style=flat&logo=nixos&colorA=303446&colorB=5f92c8)](https://nixos.org)
 [![Hyprland](https://img.shields.io/badge/Hyprland-Wayland-green?style=flat&logo=hyprland&colorA=303446&colorB=38bdf8)](https://hyprland.org)
-[![Nvidia](https://img.shields.io/badge/Nvidia-595.99.02-green?style=flat&logo=nvidia&colorA=303446&colorB=76b900)](https://nvidia.com)
+[![Nvidia](https://img.shields.io/badge/Nvidia-620.85.02-green?style=flat&logo=nvidia&colorA=303446&colorB=76b900)](https://nvidia.com)
 [![Catppuccin Mocha](https://img.shields.io/badge/Theme-Catppuccin%20Mocha-pink?style=flat&logo=catppuccin&colorA=303446&colorB=f5c2e7)](https://github.com/catppuccin/catppuccin)
 [![Vim-way](https://img.shields.io/badge/Navigation-Vim--way-yellow?style=flat&logo=vim&colorA=303446&colorB=019833)](https://www.vim.org)
 [![Multi-Host](https://img.shields.io/badge/Hosts-Desktop%20%7C%20Laptop-purple?style=flat&colorA=303446&colorB=cba6f7)](#-architecture--hosts)
@@ -56,7 +56,7 @@ A reliable, modular **NixOS** and **Hyprland** configuration with multi-host sup
 
 | Component                | Technology / Tool              | Details                                                                    |
 | :----------------------- | :----------------------------- | :------------------------------------------------------------------------- |
-| **Video Driver**         | Nvidia Proprietary             | Version **`595.99.02`**                                                    |
+| **Video Driver**         | Nvidia Proprietary             | Version **`620.85.02`**                                                    |
 | **Compositor (WM)**      | Hyprland                       | Dynamically configured via Lua with LSP autocompletion                     |
 | **Shell & Prompt**       | Fish + Starship                | Vi-mode, custom helper functions, Catppuccin prompt                        |
 | **Status Bar**           | Waybar                         | Vertical layout, Cava audio bars, browser profile, idle status, gsimplecal |
