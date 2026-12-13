@@ -22,6 +22,20 @@ in
     ".local/share/vicinae/extensions/cheatsheet".source =
       config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/vicinae/extensions/cheatsheet";
 
+    # OpenCode configuration & skills (adapted from antigravity skills)
+    ".config/opencode/AGENTS.md" = {
+      source = config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/opencode/AGENTS.md";
+      force = true;
+    };
+    ".config/opencode/skills/code-review".source =
+      config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/opencode/skills/code-review";
+
+    # Pi coding agent instructions
+    ".pi/agent/AGENTS.md" = {
+      source = config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/pi/AGENTS.md";
+      force = true;
+    };
+
     ".gemini/config/AGENTS.md".source =
       config.lib.file.mkOutOfStoreSymlink "${nixConfigDir}/home/antigravity/AGENTS.md";
     ".gemini/config/mcp_config.json" = {

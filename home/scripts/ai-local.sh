@@ -34,6 +34,9 @@ POLY_LOG_FILE="$STATE_DIR/polystrata.log"
 CURRENT_MODE_FILE="$STATE_DIR/current_mode"
 CURRENT_ENGINE_FILE="$STATE_DIR/current_engine"
 OPENCODE_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
+PI_AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+PI_MODELS_CONFIG="$PI_AGENT_DIR/models.json"
+PI_SETTINGS_CONFIG="$PI_AGENT_DIR/settings.json"
 
 HOST="127.0.0.1"
 PORT="18080"
@@ -139,6 +142,37 @@ setup_polystrata() {
     echo "✅ PolyStrata setup complete! Start it with: ai-local $user_mode"
 }
 
+atomic_jq_update() {
+    local target="$1"
+    local filter="$2"
+    shift 2
+
+    if ! command -v jq >/dev/null 2>&1; then
+        return 0
+    fi
+
+    (
+        mkdir -p "$(dirname "$target")"
+        local tmp_in tmp_out
+        tmp_in=$(mktemp)
+        tmp_out=$(mktemp "${target}.XXXXXX")
+        trap 'rm -f "$tmp_in" "$tmp_out"' EXIT
+
+        if [[ -s "$target" ]] && jq -e 'type == "object"' "$target" >/dev/null 2>&1; then
+            cp "$target" "$tmp_in"
+        else
+            printf '{}\n' > "$tmp_in"
+        fi
+
+        if jq "$@" "$filter" "$tmp_in" > "$tmp_out" && [[ -s "$tmp_out" ]]; then
+            chmod 600 "$tmp_out" 2>/dev/null || true
+            mv -f "$tmp_out" "$target"
+        else
+            echo "⚠️ Warning: failed to update $target (skipping)" >&2
+        fi
+    )
+}
+
 update_opencode_config() {
     local active_model_id="$1"
     local ctx="$2"
@@ -148,40 +182,104 @@ update_opencode_config() {
         return 0
     fi
 
-    if command -v jq >/dev/null 2>&1; then
-        local tmp_file
-        tmp_file=$(mktemp "${OPENCODE_CONFIG}.XXXXXX")
-        if jq --arg active_id "$active_model_id" \
-           --arg ctx "$ctx" \
-           --arg name "$mode_name" \
-           --arg baseURL "http://$HOST:$PORT/v1" \
-           'if .provider["local-llama"] then
-              del(.provider["local-llama"].api) |
-              .provider["local-llama"].npm = (.provider["local-llama"].npm // "@ai-sdk/openai-compatible") |
-              .provider["local-llama"].options.baseURL = $baseURL |
-              .provider["local-llama"].options.timeout = false |
-              .provider["local-llama"].models[$active_id] = (
-                ((.provider["local-llama"].models[$active_id] // {}) * {
+    local filter='
+      if .provider["local-llama"] then
+        del(.provider["local-llama"].api) |
+        .provider["local-llama"].npm = (.provider["local-llama"].npm // "@ai-sdk/openai-compatible") |
+        .provider["local-llama"].options.baseURL = $baseURL |
+        .provider["local-llama"].options.timeout = false |
+        .provider["local-llama"].models[$active_id] = (
+          ((.provider["local-llama"].models[$active_id] // {}) * {
+            "name": $name,
+            "reasoning": true,
+            "tool_call": true,
+            "limit": {
+              "context": ($ctx | tonumber? // 65536),
+              "output": ((.provider["local-llama"].models[$active_id].limit.output // 32768))
+            }
+          }) | del(.contextLength, .maxTokens)
+        ) |
+        .model = ("local-llama/" + $active_id) |
+        .small_model = ("local-llama/" + $active_id)
+      else . end'
+
+    atomic_jq_update "$OPENCODE_CONFIG" "$filter" \
+        --arg active_id "$active_model_id" \
+        --arg ctx "$ctx" \
+        --arg name "$mode_name" \
+        --arg baseURL "http://$HOST:$PORT/v1"
+}
+
+update_pi_config() {
+    local active_model_id="$1"
+    local ctx="$2"
+    local mode_name="$3"
+    local norm_mode="$4"
+
+    local thinking_level="high"
+    if [[ "$norm_mode" == *-xhigh ]]; then
+        thinking_level="xhigh"
+    fi
+
+    local models_filter='
+      (if ($active_id | startswith("qwen4")) then
+        {"off":"off","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"}
+      else
+        {"off":"off","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh"}
+      end) as $tmap
+      | .providers = (if (.providers | type) == "object" then .providers else {} end)
+      | .providers["local-llama"] = (
+          (if (.providers["local-llama"] | type) == "object" then .providers["local-llama"] else {} end) as $curp
+          | ($curp * {
+              "name": ($curp.name // "Local AI (ai-local)"),
+              "baseUrl": $baseURL,
+              "api": "openai-completions",
+              "apiKey": ($curp.apiKey // "local"),
+              "authHeader": true,
+              "compat": ((if ($curp.compat | type) == "object" then $curp.compat else {} end) * {
+                "supportsStore": false,
+                "supportsDeveloperRole": false,
+                "supportsReasoningEffort": true,
+                "supportsUsageInStreaming": true,
+                "maxTokensField": "max_tokens",
+                "thinkingFormat": "openai",
+                "supportsStrictMode": false
+              })
+            })
+          | .models = (
+              (if ($curp.models | type) == "array" then $curp.models else [] end) as $arr
+              | ({
+                  "id": $active_id,
                   "name": $name,
                   "reasoning": true,
-                  "tool_call": true,
-                  "limit": {
-                    "context": ($ctx | tonumber? // 65536),
-                    "output": ((.provider["local-llama"].models[$active_id].limit.output // 32768))
-                  }
-                }) | del(.contextLength, .maxTokens)
-              ) |
-              .model = ("local-llama/" + $active_id) |
-              .small_model = ("local-llama/" + $active_id)
-            else . end' \
-           "$OPENCODE_CONFIG" > "$tmp_file"; then
-            mv "$tmp_file" "$OPENCODE_CONFIG"
-        else
-            rm -f "$tmp_file"
-            echo "⚠️ Warning: failed to update $OPENCODE_CONFIG (skipping)" >&2
-            return 0
-        fi
-    fi
+                  "thinkingLevelMap": $tmap,
+                  "input": ["text"],
+                  "contextWindow": ($ctx | tonumber? // 65536),
+                  "maxTokens": 32768,
+                  "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
+                }) as $entry
+              | if any($arr[]; (type == "object") and .id == $active_id) then
+                  [$arr[] | if (type == "object") and .id == $active_id then (. * ($entry + {"maxTokens": (.maxTokens // 32768)})) else . end]
+                else
+                  $arr + [$entry]
+                end
+            )
+        )'
+
+    atomic_jq_update "$PI_MODELS_CONFIG" "$models_filter" \
+        --arg active_id "$active_model_id" \
+        --arg ctx "$ctx" \
+        --arg name "$mode_name" \
+        --arg baseURL "http://$HOST:$PORT/v1"
+
+    local settings_filter='
+      .defaultProvider = "local-llama" |
+      .defaultModel = $active_id |
+      .defaultThinkingLevel = $thinking'
+
+    atomic_jq_update "$PI_SETTINGS_CONFIG" "$settings_filter" \
+        --arg active_id "$active_model_id" \
+        --arg thinking "$thinking_level"
 }
 
 find_server_pids() {
@@ -469,27 +567,35 @@ find_ninfer_serve() {
 
 ninfer_profile_spec() {
     local name="$1"
-    local m_repo="WaveCut/Qwen4-35B-A3B-UD-Q4_K_M-NInfer-v3"
-    local m_file="Qwen4-35B-A3B-UD-Q4_K_M-ninfer-v3.ninfer"
     local ng_pair="WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3:Qwen4-35B-A3B-ngram-table-Q8_0-ninfer-v3.ninfer"
     local base_args="--expert-residency host --expert-host-mib 20480 --host-cache-mib 1024 --kv-dtype rk4v4"
+    local xhigh_args="--default-reasoning-effort xhigh --default-thinking-budget 6144 --post-thinking --reasoning-loop conclude"
+    local m_repo m_file extra="$base_args"
+
     case "$name" in
-        qwen4)
-            echo "$m_repo|$m_file|$ng_pair|$base_args"
+        qwen4|qwen4-xhigh)
+            m_repo="WaveCut/Qwen4-35B-A3B-UD-Q4_K_M-NInfer-v3"
+            m_file="Qwen4-35B-A3B-UD-Q4_K_M-ninfer-v3.ninfer"
             ;;
-        qwen4-xhigh)
-            echo "$m_repo|$m_file|$ng_pair|$base_args --default-reasoning-effort xhigh --default-thinking-budget 6144 --post-thinking --reasoning-loop conclude"
+        qwen4-uncensored|qwen4-uncensored-xhigh)
+            m_repo="WaveCut/Qwen4-35B-A3B-NVFP4-Abliterated-NInfer-v3"
+            m_file="Qwen4-35B-A3B-NVFP4-Abliterated-ninfer-v3.ninfer"
             ;;
         *)
             return 1
             ;;
     esac
+    if [[ "$name" == *-xhigh ]]; then
+        extra="$extra $xhigh_args"
+    fi
+    echo "$m_repo|$m_file|$ng_pair|$extra"
 }
 
 ninfer_setup_cmd() {
     case "$1" in
-        qwen4|qwen4-xhigh) echo "setup-ninfer-qwen4" ;;
-        *)                 echo "setup-ninfer-$1" ;;
+        qwen4|qwen4-xhigh)                       echo "setup-ninfer-qwen4" ;;
+        qwen4-uncensored|qwen4-uncensored-xhigh) echo "setup-ninfer-qwen4-uncensored" ;;
+        *)                                       echo "setup-ninfer-$1" ;;
     esac
 }
 
@@ -643,6 +749,24 @@ get_profile_params() {
         ninfer-qwen4-64-xhigh|qwen4-64-xhigh)
             echo "ninfer:qwen4-xhigh|qwen4-35b-a3b-xhigh|65536|Qwen4 35B-A3B xhigh 64k (NInfer)|MoE 35B-A3B Host + rk4v4 + xhigh(6k) + post-thinking 64k|ninfer-qwen4-64-xhigh"
             ;;
+        ninfer-qwen4-256|qwen4-256)
+            echo "ninfer:qwen4|qwen4-35b-a3b|262144|Qwen4 35B-A3B UD-Q4_K_M 256k (NInfer)|MoE 35B-A3B Host + rk4v4 256k · ~101-130 tok/s (tight RAM)|ninfer-qwen4-256"
+            ;;
+        ninfer-qwen4-256-xhigh|qwen4-256-xhigh)
+            echo "ninfer:qwen4-xhigh|qwen4-35b-a3b-xhigh|262144|Qwen4 35B-A3B xhigh 256k (NInfer)|MoE 35B-A3B Host + rk4v4 + xhigh(6k) + post-thinking 256k|ninfer-qwen4-256-xhigh"
+            ;;
+        ninfer-qwen4-uncensored|qwen4-uncensored|uncensored)
+            echo "ninfer:qwen4-uncensored|qwen4-35b-a3b-nvfp4-abliterated|131072|Qwen4 35B-A3B NVFP4 Abliterated 128k (NInfer)|MoE 35B-A3B NVFP4 Host + rk4v4 128k · ~78-83 tok/s|ninfer-qwen4-uncensored"
+            ;;
+        ninfer-qwen4-uncensored-xhigh|qwen4-uncensored-xhigh|uncensored-xhigh)
+            echo "ninfer:qwen4-uncensored-xhigh|qwen4-35b-a3b-nvfp4-abliterated-xhigh|131072|Qwen4 35B-A3B NVFP4 Abliterated xhigh 128k (NInfer)|MoE 35B-A3B NVFP4 Host + rk4v4 + xhigh(6k) + post-thinking|ninfer-qwen4-uncensored-xhigh"
+            ;;
+        ninfer-qwen4-uncensored-64|qwen4-uncensored-64|uncensored-64)
+            echo "ninfer:qwen4-uncensored|qwen4-35b-a3b-nvfp4-abliterated|65536|Qwen4 35B-A3B NVFP4 Abliterated 64k (NInfer)|MoE 35B-A3B NVFP4 Host + rk4v4 64k · Lighter RAM|ninfer-qwen4-uncensored-64"
+            ;;
+        ninfer-qwen4-uncensored-64-xhigh|qwen4-uncensored-64-xhigh|uncensored-64-xhigh)
+            echo "ninfer:qwen4-uncensored-xhigh|qwen4-35b-a3b-nvfp4-abliterated-xhigh|65536|Qwen4 35B-A3B NVFP4 Abliterated xhigh 64k (NInfer)|MoE 35B-A3B NVFP4 Host + rk4v4 + xhigh(6k) + post-thinking 64k|ninfer-qwen4-uncensored-64-xhigh"
+            ;;
         flash-coder|qwen38-coder|flash|coder)
             echo "polystrata:coder|qwen3.8-flash-next-coder|65536|Qwen3.8-Flash-Next Coder 64k (PolyStrata)|Pruned 256-Expert MoE 64k · ~44.5-50.5 tok/s|flash-coder"
             ;;
@@ -662,7 +786,7 @@ apply_mode() {
 
     if [[ "$params" == "unknown" ]]; then
         echo "❌ Unknown mode: $target_mode"
-        echo "Available modes: fast (ninfer-qwen4), fast-xhigh (ninfer-qwen4-xhigh), ninfer-qwen4-64, ninfer-qwen4-64-xhigh, flash-coder, smart (flash-coder-128)"
+        echo "Available modes: fast, fast-xhigh, qwen4-64, qwen4-64-xhigh, qwen4-256, qwen4-256-xhigh, uncensored, uncensored-xhigh, uncensored-64, uncensored-64-xhigh, flash-coder, smart"
         exit 1
     fi
 
@@ -695,6 +819,7 @@ apply_mode() {
 
     echo "$norm_mode" > "$CURRENT_MODE_FILE"
     update_opencode_config "$model_id" "$ctx_size" "$title"
+    update_pi_config "$model_id" "$ctx_size" "$title" "$norm_mode"
 
     if command -v notify-send >/dev/null 2>&1; then
         notify-send "Local AI" "Режим: $title\n$desc" \
@@ -774,10 +899,10 @@ cmd_mode() {
                 cur_norm="$cur"
             fi
             case "$cur_norm" in
-                ninfer-qwen4|ninfer-qwen4-64)
+                ninfer-qwen4|ninfer-qwen4-64|ninfer-qwen4-256)
                     apply_mode "ninfer-qwen4-xhigh"
                     ;;
-                ninfer-qwen4-xhigh|ninfer-qwen4-64-xhigh)
+                ninfer-qwen4-xhigh|ninfer-qwen4-64-xhigh|ninfer-qwen4-256-xhigh)
                     apply_mode "flash-coder"
                     ;;
                 flash-coder)
@@ -789,7 +914,7 @@ cmd_mode() {
             esac
             ;;
         "")
-            echo "Usage: ai-local mode [fast|fast-xhigh|ninfer-qwen4|ninfer-qwen4-xhigh|ninfer-qwen4-64|ninfer-qwen4-64-xhigh|flash-coder|smart|toggle]"
+            echo "Usage: ai-local mode [fast|fast-xhigh|qwen4-64|qwen4-64-xhigh|qwen4-256|qwen4-256-xhigh|uncensored|uncensored-xhigh|uncensored-64|uncensored-64-xhigh|flash-coder|smart|toggle]"
             exit 1
             ;;
         *)
@@ -893,7 +1018,7 @@ show_status() {
     echo "🧠 System RAM:       $ram_line"
     echo "💾 Swap / zram:      $swap_line"
     echo "📂 Data Directory:   $DATA_DIR"
-    echo "💡 Quick Switch:     ai-local fast | fast-xhigh | flash-coder | smart"
+    echo "💡 Quick Switch:     ai-local fast | fast-xhigh | qwen4-256 | uncensored | flash-coder | smart"
     echo "============================================================"
 }
 
@@ -948,6 +1073,9 @@ main() {
         setup-ninfer-qwen4|install-ninfer-qwen4)
             setup_ninfer "qwen4"
             ;;
+        setup-ninfer-qwen4-uncensored|install-ninfer-qwen4-uncensored)
+            setup_ninfer "qwen4-uncensored"
+            ;;
         status)
             show_status
             ;;
@@ -963,6 +1091,12 @@ main() {
             echo "  fast-xhigh / qwen4-xhigh    Qwen4 35B-A3B UD-Q4_K_M · 128k (xhigh + budget 6k + post-thinking)"
             echo "  ninfer-qwen4-64             Qwen4 35B-A3B UD-Q4_K_M · 64k (lighter RAM)"
             echo "  ninfer-qwen4-64-xhigh       Qwen4 35B-A3B UD-Q4_K_M · 64k (xhigh + budget 6k + lighter RAM)"
+            echo "  qwen4-256 / ninfer-qwen4-256 Qwen4 35B-A3B UD-Q4_K_M · 256k (~101-130 tok/s, tight RAM)"
+            echo "  qwen4-256-xhigh             Qwen4 35B-A3B UD-Q4_K_M · 256k (xhigh + budget 6k)"
+            echo "  uncensored                  Qwen4 35B-A3B NVFP4 Abliterated · 128k (NInfer, ~78-83 tok/s)"
+            echo "  uncensored-xhigh            Qwen4 35B-A3B NVFP4 Abliterated · 128k (xhigh + budget 6k + post-thinking)"
+            echo "  uncensored-64               Qwen4 35B-A3B NVFP4 Abliterated · 64k (lighter RAM)"
+            echo "  uncensored-64-xhigh         Qwen4 35B-A3B NVFP4 Abliterated · 64k (xhigh + budget 6k + lighter RAM)"
             echo "  flash-coder                 Qwen3.8-Flash-Next Coder · 64k (PolyStrata, ~44.5-50.5 tok/s)"
             echo "  smart / flash-coder-128     Qwen3.8-Flash-Next Coder · 128k (PolyStrata, ~37-41 tok/s)"
             echo ""
@@ -974,6 +1108,7 @@ main() {
             echo "  mode [mode|toggle]          Switch mode or toggle across active profiles"
             echo "  toggle                      Cycle: ninfer-qwen4 -> ninfer-qwen4-xhigh -> flash-coder -> flash-coder-128"
             echo "  setup-ninfer-qwen4          Download Qwen4-35B-A3B UD-Q4_K_M + Q8_0 ngram table"
+            echo "  setup-ninfer-qwen4-uncensored Download Qwen4 NVFP4 Abliterated + Q8_0 ngram table"
             echo "  setup-flash-coder [Q] [CTX] Install PolyStrata + Qwen3.8-Flash-Next Coder (default: IQ1_M, 65536)"
             echo "  log                         Tail active server log in real time"
             ;;

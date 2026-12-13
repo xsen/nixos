@@ -1,0 +1,8 @@
+{
+  "$schema": "https://pi.dev/schemas/settings.schema.json",
+  "defaultProvider": "local-llama",
+  "defaultModel": "qwen4-35b-a3b-xhigh",
+  "defaultThinkingLevel": "xhigh",
+  "defaultTools": ["read", "bash", "edit", "write"],
+  "defaultProjectTrust": "ask"
+}

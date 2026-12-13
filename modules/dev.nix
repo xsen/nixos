@@ -20,10 +20,6 @@ in
       enable = true;
       virtualHosts = vHosts.virtualHosts;
     };
-    open-webui = {
-      enable = false;
-      port = 8070;
-    };
     ollama = {
       enable = false;
       package = pkgs.ollama-cuda;
@@ -49,9 +45,9 @@ in
     lazygit
     lazydocker
     neovim
-    jetbrains-toolbox
     claude-code
     opencode
+    pi-coding-agent
     codex
     llmfit
     (llama-cpp.override { cudaSupport = true; })

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "local-llama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Local Qwen",
+      "options": {
+        "baseURL": "http://127.0.0.1:18080/v1",
+        "apiKey": "local",
+        "timeout": false
+      },
+      "models": {
+        "qwen4-35b-a3b-xhigh": {
+          "name": "Qwen4 35B-A3B xhigh 128k (NInfer)",
+          "reasoning": true,
+          "tool_call": true,
+          "limit": {
+            "context": 131072,
+            "output": 32768
+          }
+        },
+        "qwen4-35b-a3b": {
+          "name": "Qwen4 35B-A3B UD-Q4_K_M 128k (NInfer)",
+          "reasoning": true,
+          "tool_call": true,
+          "limit": {
+            "context": 131072,
+            "output": 32768
+          }
+        },
+        "qwen3.8-flash-next-coder": {
+          "name": "Qwen3.8-Flash-Next Coder 64k (PolyStrata)",
+          "reasoning": true,
+          "tool_call": true,
+          "limit": {
+            "context": 65536,
+            "output": 32768
+          }
+        },
+        "qwen4-35b-a3b-nvfp4-abliterated": {
+          "name": "Qwen4 35B-A3B NVFP4 Abliterated 128k (NInfer)",
+          "reasoning": true,
+          "tool_call": true,
+          "limit": {
+            "context": 131072,
+            "output": 32768
+          }
+        },
+        "qwen4-35b-a3b-nvfp4-abliterated-xhigh": {
+          "name": "Qwen4 35B-A3B NVFP4 Abliterated xhigh 128k (NInfer)",
+          "reasoning": true,
+          "tool_call": true,
+          "limit": {
+            "context": 131072,
+            "output": 32768
+          }
+        }
+      }
+    }
+  },
+  "model": "local-llama/qwen4-35b-a3b-xhigh",
+  "small_model": "local-llama/qwen4-35b-a3b-xhigh",
+  "mcp": {
+    "servers": {
+      "chrome-devtools": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "chrome-devtools-mcp@latest"
+        ]
+      }
+    }
+  }
+}
