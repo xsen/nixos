@@ -24,6 +24,9 @@ POLY_START_TIMEOUT="180"
 
 NINFER_BASE_DIR="$DATA_DIR/ninfer-all"
 NINFER_MODELS_DIR="$NINFER_BASE_DIR/models"
+NINFER_REPO="iamwavecut/ninfer-all"
+NINFER_VARIANT="${NINFER_VARIANT:-linux-x64-cuda13.4-sm75-80-86-89-120a}"
+POLY_REPO="VecSzn/PolyStrata"
 NINFER_LOG_FILE="$STATE_DIR/ninfer.log"
 NINFER_REQ_LOG_FILE="$STATE_DIR/ninfer-requests.jsonl"
 NINFER_START_TIMEOUT="90"
@@ -222,7 +225,7 @@ update_pi_config() {
     fi
 
     local models_filter='
-      (if ($active_id | startswith("qwen4")) then
+      (if ($active_id | startswith("qwen4") or startswith("swift-qwen4")) then
         {"off":"off","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"}
       else
         {"off":"off","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh"}
@@ -568,7 +571,7 @@ find_ninfer_serve() {
 ninfer_profile_spec() {
     local name="$1"
     local ng_pair="WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3:Qwen4-35B-A3B-ngram-table-Q8_0-ninfer-v3.ninfer"
-    local base_args="--expert-residency host --expert-host-mib 20480 --host-cache-mib 1024 --kv-dtype rk4v4"
+    local base_args="--expert-residency host --expert-host-mib 20480 --host-cache-mib 1024 --kv-dtype sk4v4 --vision"
     local xhigh_args="--default-reasoning-effort xhigh --default-thinking-budget 6144 --post-thinking --reasoning-loop conclude"
     local m_repo m_file extra="$base_args"
 
@@ -577,9 +580,13 @@ ninfer_profile_spec() {
             m_repo="WaveCut/Qwen4-35B-A3B-UD-Q4_K_M-NInfer-v3"
             m_file="Qwen4-35B-A3B-UD-Q4_K_M-ninfer-v3.ninfer"
             ;;
+        swift|swift-xhigh)
+            m_repo="WaveCut/Swift-Qwen4-35B-A3B-IQ4_XS-NInfer-all"
+            m_file="Swift-Qwen4-35B-A3B-IQ4_XS-ninfer-v3.ninfer"
+            ;;
         qwen4-uncensored|qwen4-uncensored-xhigh)
-            m_repo="WaveCut/Qwen4-35B-A3B-NVFP4-Abliterated-NInfer-v3"
-            m_file="Qwen4-35B-A3B-NVFP4-Abliterated-ninfer-v3.ninfer"
+            m_repo="WaveCut/Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-NInfer-all"
+            m_file="Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-ninferall-v4.ninfer"
             ;;
         *)
             return 1
@@ -594,6 +601,7 @@ ninfer_profile_spec() {
 ninfer_setup_cmd() {
     case "$1" in
         qwen4|qwen4-xhigh)                       echo "setup-ninfer-qwen4" ;;
+        swift|swift-xhigh)                       echo "setup-ninfer-swift" ;;
         qwen4-uncensored|qwen4-uncensored-xhigh) echo "setup-ninfer-qwen4-uncensored" ;;
         *)                                       echo "setup-ninfer-$1" ;;
     esac
@@ -738,39 +746,51 @@ get_profile_params() {
     local mode="$1"
     case "$mode" in
         ninfer-qwen4|qwen4|qwen4-128|fast)
-            echo "ninfer:qwen4|qwen4-35b-a3b|131072|Qwen4 35B-A3B UD-Q4_K_M 128k (NInfer)|MoE 35B-A3B Host + rk4v4 128k · ~105.5-113.9 tok/s (0% drop)|ninfer-qwen4"
+            echo "ninfer:qwen4|qwen4-35b-a3b|131072|Qwen4 35B-A3B UD-Q4_K_M 128k (NInfer)|MoE 35B-A3B Host + sk4v4 + vision 128k · ~132-141 tok/s|ninfer-qwen4"
             ;;
-        ninfer-qwen4-xhigh|qwen4-xhigh|qwen4-128-xhigh|fast-xhigh)
-            echo "ninfer:qwen4-xhigh|qwen4-35b-a3b-xhigh|131072|Qwen4 35B-A3B xhigh 128k (NInfer)|MoE 35B-A3B Host + rk4v4 + xhigh(6k) + post-thinking|ninfer-qwen4-xhigh"
+        ninfer-qwen4-xhigh|qwen4-xhigh|qwen4-128-xhigh|fast-xhigh|smart-xhigh)
+            echo "ninfer:qwen4-xhigh|qwen4-35b-a3b-xhigh|131072|Qwen4 35B-A3B xhigh 128k (NInfer)|MoE 35B-A3B Host + sk4v4 + vision + xhigh(6k) + post-thinking|ninfer-qwen4-xhigh"
             ;;
         ninfer-qwen4-64|qwen4-64)
-            echo "ninfer:qwen4|qwen4-35b-a3b|65536|Qwen4 35B-A3B UD-Q4_K_M 64k (NInfer)|MoE 35B-A3B Host + rk4v4 64k · Lighter RAM|ninfer-qwen4-64"
+            echo "ninfer:qwen4|qwen4-35b-a3b|65536|Qwen4 35B-A3B UD-Q4_K_M 64k (NInfer)|MoE 35B-A3B Host + sk4v4 + vision 64k · Lighter RAM|ninfer-qwen4-64"
             ;;
         ninfer-qwen4-64-xhigh|qwen4-64-xhigh)
-            echo "ninfer:qwen4-xhigh|qwen4-35b-a3b-xhigh|65536|Qwen4 35B-A3B xhigh 64k (NInfer)|MoE 35B-A3B Host + rk4v4 + xhigh(6k) + post-thinking 64k|ninfer-qwen4-64-xhigh"
+            echo "ninfer:qwen4-xhigh|qwen4-35b-a3b-xhigh|65536|Qwen4 35B-A3B xhigh 64k (NInfer)|MoE 35B-A3B Host + sk4v4 + vision + xhigh(6k) + post-thinking 64k|ninfer-qwen4-64-xhigh"
             ;;
-        ninfer-qwen4-256|qwen4-256)
-            echo "ninfer:qwen4|qwen4-35b-a3b|262144|Qwen4 35B-A3B UD-Q4_K_M 256k (NInfer)|MoE 35B-A3B Host + rk4v4 256k · ~101-130 tok/s (tight RAM)|ninfer-qwen4-256"
+        ninfer-qwen4-256|qwen4-256|fast-256)
+            echo "ninfer:qwen4|qwen4-35b-a3b|262144|Qwen4 35B-A3B UD-Q4_K_M 256k (NInfer)|MoE 35B-A3B Host + sk4v4 + vision 256k · ~5.1k pp, ~127 tok/s|ninfer-qwen4-256"
             ;;
-        ninfer-qwen4-256-xhigh|qwen4-256-xhigh)
-            echo "ninfer:qwen4-xhigh|qwen4-35b-a3b-xhigh|262144|Qwen4 35B-A3B xhigh 256k (NInfer)|MoE 35B-A3B Host + rk4v4 + xhigh(6k) + post-thinking 256k|ninfer-qwen4-256-xhigh"
+        ninfer-qwen4-256-xhigh|qwen4-256-xhigh|fast-256-xhigh)
+            echo "ninfer:qwen4-xhigh|qwen4-35b-a3b-xhigh|262144|Qwen4 35B-A3B xhigh 256k (NInfer)|MoE 35B-A3B Host + sk4v4 + vision + xhigh(6k) + post-thinking 256k|ninfer-qwen4-256-xhigh"
+            ;;
+        ninfer-swift|swift|swift-128|turbo)
+            echo "ninfer:swift|swift-qwen4-35b-a3b|131072|Swift Qwen4 35B-A3B IQ4_XS 128k (NInfer)|Token-Efficient Qwen4 Host + sk4v4 + vision 128k · ~153-168 tok/s|ninfer-swift"
+            ;;
+        ninfer-swift-xhigh|swift-xhigh|swift-128-xhigh|turbo-xhigh)
+            echo "ninfer:swift-xhigh|swift-qwen4-35b-a3b-xhigh|131072|Swift Qwen4 35B-A3B xhigh 128k (NInfer)|Token-Efficient Qwen4 Host + sk4v4 + vision + xhigh(6k) · ~95-103 tok/s|ninfer-swift-xhigh"
+            ;;
+        ninfer-swift-64|swift-64)
+            echo "ninfer:swift|swift-qwen4-35b-a3b|65536|Swift Qwen4 35B-A3B IQ4_XS 64k (NInfer)|Token-Efficient Qwen4 Host + sk4v4 + vision 64k · Lighter RAM|ninfer-swift-64"
+            ;;
+        ninfer-swift-64-xhigh|swift-64-xhigh)
+            echo "ninfer:swift-xhigh|swift-qwen4-35b-a3b-xhigh|65536|Swift Qwen4 35B-A3B xhigh 64k (NInfer)|Token-Efficient Qwen4 Host + sk4v4 + vision + xhigh(6k) + post-thinking 64k|ninfer-swift-64-xhigh"
             ;;
         ninfer-qwen4-uncensored|qwen4-uncensored|uncensored)
-            echo "ninfer:qwen4-uncensored|qwen4-35b-a3b-nvfp4-abliterated|131072|Qwen4 35B-A3B NVFP4 Abliterated 128k (NInfer)|MoE 35B-A3B NVFP4 Host + rk4v4 128k · ~78-83 tok/s|ninfer-qwen4-uncensored"
+            echo "ninfer:qwen4-uncensored|qwen4-35b-a3b-uncensored-q4_k_m|131072|Qwen4 35B-A3B Uncensored Q4_K_M 128k (NInfer)|MoE 35B-A3B DealignAI Q4_K_M Host + sk4v4 + vision 128k (v4)|ninfer-qwen4-uncensored"
             ;;
         ninfer-qwen4-uncensored-xhigh|qwen4-uncensored-xhigh|uncensored-xhigh)
-            echo "ninfer:qwen4-uncensored-xhigh|qwen4-35b-a3b-nvfp4-abliterated-xhigh|131072|Qwen4 35B-A3B NVFP4 Abliterated xhigh 128k (NInfer)|MoE 35B-A3B NVFP4 Host + rk4v4 + xhigh(6k) + post-thinking|ninfer-qwen4-uncensored-xhigh"
+            echo "ninfer:qwen4-uncensored-xhigh|qwen4-35b-a3b-uncensored-q4_k_m-xhigh|131072|Qwen4 35B-A3B Uncensored Q4_K_M xhigh 128k (NInfer)|MoE 35B-A3B DealignAI Q4_K_M Host + sk4v4 + vision + xhigh(6k) + post-thinking (v4)|ninfer-qwen4-uncensored-xhigh"
             ;;
         ninfer-qwen4-uncensored-64|qwen4-uncensored-64|uncensored-64)
-            echo "ninfer:qwen4-uncensored|qwen4-35b-a3b-nvfp4-abliterated|65536|Qwen4 35B-A3B NVFP4 Abliterated 64k (NInfer)|MoE 35B-A3B NVFP4 Host + rk4v4 64k · Lighter RAM|ninfer-qwen4-uncensored-64"
+            echo "ninfer:qwen4-uncensored|qwen4-35b-a3b-uncensored-q4_k_m|65536|Qwen4 35B-A3B Uncensored Q4_K_M 64k (NInfer)|MoE 35B-A3B DealignAI Q4_K_M Host + sk4v4 + vision 64k · Lighter RAM (v4)|ninfer-qwen4-uncensored-64"
             ;;
         ninfer-qwen4-uncensored-64-xhigh|qwen4-uncensored-64-xhigh|uncensored-64-xhigh)
-            echo "ninfer:qwen4-uncensored-xhigh|qwen4-35b-a3b-nvfp4-abliterated-xhigh|65536|Qwen4 35B-A3B NVFP4 Abliterated xhigh 64k (NInfer)|MoE 35B-A3B NVFP4 Host + rk4v4 + xhigh(6k) + post-thinking 64k|ninfer-qwen4-uncensored-64-xhigh"
+            echo "ninfer:qwen4-uncensored-xhigh|qwen4-35b-a3b-uncensored-q4_k_m-xhigh|65536|Qwen4 35B-A3B Uncensored Q4_K_M xhigh 64k (NInfer)|MoE 35B-A3B DealignAI Q4_K_M Host + sk4v4 + vision + xhigh(6k) + post-thinking 64k (v4)|ninfer-qwen4-uncensored-64-xhigh"
             ;;
-        flash-coder|qwen38-coder|flash|coder)
-            echo "polystrata:coder|qwen3.8-flash-next-coder|65536|Qwen3.8-Flash-Next Coder 64k (PolyStrata)|Pruned 256-Expert MoE 64k · ~44.5-50.5 tok/s|flash-coder"
+        flash-coder|qwen38-coder|flash|coder|smart)
+            echo "polystrata:coder|qwen3.8-flash-next-coder|65536|Qwen3.8-Flash-Next Coder 64k (PolyStrata)|Pruned 256-Expert MoE 64k · ~39-47 tok/s|flash-coder"
             ;;
-        flash-coder-128|qwen38-coder-128|flash-128|smart)
+        flash-coder-128|qwen38-coder-128|flash-128|smart-128)
             echo "polystrata:coder|qwen3.8-flash-next-coder|131072|Qwen3.8-Flash-Next Coder 128k (PolyStrata)|Pruned 256-Expert MoE 128k · ~37-41 tok/s|flash-coder-128"
             ;;
         *)
@@ -786,7 +806,7 @@ apply_mode() {
 
     if [[ "$params" == "unknown" ]]; then
         echo "❌ Unknown mode: $target_mode"
-        echo "Available modes: fast, fast-xhigh, qwen4-64, qwen4-64-xhigh, qwen4-256, qwen4-256-xhigh, uncensored, uncensored-xhigh, uncensored-64, uncensored-64-xhigh, flash-coder, smart"
+        echo "Available modes: fast, fast-xhigh, turbo, turbo-xhigh, smart, smart-xhigh, smart-128, qwen4-64, qwen4-64-xhigh, qwen4-256, qwen4-256-xhigh, swift-64, swift-64-xhigh, uncensored, uncensored-xhigh, flash-coder, flash-128"
         exit 1
     fi
 
@@ -914,7 +934,7 @@ cmd_mode() {
             esac
             ;;
         "")
-            echo "Usage: ai-local mode [fast|fast-xhigh|qwen4-64|qwen4-64-xhigh|qwen4-256|qwen4-256-xhigh|uncensored|uncensored-xhigh|uncensored-64|uncensored-64-xhigh|flash-coder|smart|toggle]"
+            echo "Usage: ai-local mode [fast|fast-xhigh|turbo|turbo-xhigh|smart|smart-xhigh|smart-128|qwen4-64|qwen4-256|swift-64|uncensored|flash-coder|toggle]"
             exit 1
             ;;
         *)
@@ -1018,8 +1038,325 @@ show_status() {
     echo "🧠 System RAM:       $ram_line"
     echo "💾 Swap / zram:      $swap_line"
     echo "📂 Data Directory:   $DATA_DIR"
-    echo "💡 Quick Switch:     ai-local fast | fast-xhigh | qwen4-256 | uncensored | flash-coder | smart"
+    echo "💡 Quick Switch:     ai-local fast | fast-xhigh | turbo | turbo-xhigh | smart | smart-xhigh | smart-128"
     echo "============================================================"
+}
+
+print_github_compare() {
+    local repo="$1"
+    local old_sha="$2"
+    local new_sha="$3"
+    local limit=25
+
+    if [[ -z "$old_sha" || -z "$new_sha" ]]; then
+        echo "  (previous revision unknown; cannot list intermediate commits)"
+        return 0
+    fi
+    if [[ "${old_sha:0:12}" == "${new_sha:0:12}" ]]; then
+        return 0
+    fi
+
+    local cmp_json total
+    cmp_json=$(curl -fsSL --max-time 15 \
+        -H "Accept: application/vnd.github+json" \
+        -H "User-Agent: ai-local" \
+        "https://api.github.com/repos/$repo/compare/${old_sha}...${new_sha}" 2>/dev/null || true)
+    if [[ -z "$cmp_json" ]] || ! jq -e '.commits | type == "array"' >/dev/null 2>&1 <<< "$cmp_json"; then
+        echo "  (could not fetch commit changelog from GitHub API)"
+        return 0
+    fi
+
+    total=$(jq -r '.total_commits // (.commits | length)' <<< "$cmp_json")
+    echo "  Changes ($total commit(s)):"
+    jq -r --argjson limit "$limit" '
+        .commits | reverse | .[:$limit][] |
+        "    - " + (.sha[:8]) + " " + (.commit.message | split("\n")[0])
+    ' <<< "$cmp_json"
+    if [[ "$total" -gt "$limit" ]]; then
+        echo "    ... and $((total - limit)) more commit(s)"
+    fi
+}
+
+update_ninfer() {
+    local check_only="${1:-0}"
+    local req_cmds=(curl jq)
+    if [[ "$check_only" -eq 0 ]]; then
+        req_cmds+=(tar zstd sha256sum)
+    fi
+    local c
+    for c in "${req_cmds[@]}"; do
+        if ! command -v "$c" >/dev/null 2>&1; then
+            echo "❌ Error: '$c' is required to update NInfer-all."
+            return 1
+        fi
+    done
+
+    local old_bin old_dir="" old_ver="" old_sha=""
+    old_bin=$(find_ninfer_serve || true)
+    if [[ -n "$old_bin" ]]; then
+        old_dir=$(dirname "$old_bin")
+        if [[ -f "$old_dir/BUILD-INFO.json" ]]; then
+            old_ver=$(jq -r '.version // empty' "$old_dir/BUILD-INFO.json" 2>/dev/null || true)
+            old_sha=$(jq -r '.source_revision // empty' "$old_dir/BUILD-INFO.json" 2>/dev/null || true)
+        fi
+    fi
+
+    local rel_json
+    if ! rel_json=$(curl -fsSL --max-time 20 \
+        -H "Accept: application/vnd.github+json" \
+        -H "User-Agent: ai-local" \
+        "https://api.github.com/repos/$NINFER_REPO/releases/latest"); then
+        echo "❌ Failed to fetch latest NInfer-all release from GitHub."
+        return 1
+    fi
+
+    local tag published sums_name sums_url first_part
+    tag=$(jq -r '.tag_name // empty' <<< "$rel_json") || return 1
+    published=$(jq -r '.published_at // empty' <<< "$rel_json") || return 1
+    sums_name=$(jq -r --arg p "SHA256SUMS-ninfer-${NINFER_VARIANT}-" '
+        [.assets[] | select(.name | (startswith($p) and endswith(".txt")))] | .[0].name // empty
+    ' <<< "$rel_json") || return 1
+    sums_url=$(jq -r --arg n "$sums_name" '
+        [.assets[] | select(.name == $n)] | .[0].browser_download_url // empty
+    ' <<< "$rel_json") || return 1
+
+    local -a part_names=() part_urls=()
+    local total_size=0 p_name p_url p_size
+    while IFS=$'\t' read -r p_name p_url p_size; do
+        [[ -n "$p_name" ]] || continue
+        if [[ "$p_name" == */* || "$p_name" == *..* ]]; then
+            echo "❌ Unsafe NInfer-all archive name: $p_name"
+            return 1
+        fi
+        part_names+=("$p_name")
+        part_urls+=("$p_url")
+        total_size=$((total_size + p_size))
+    done < <(jq -r --arg p "ninfer-${NINFER_VARIANT}-" '
+        [.assets[] | select((.name | startswith($p)) and ((.name | ltrimstr($p)) | test("^[0-9a-f]+\\.tar\\.zst\\.[0-9]+$")))]
+        | sort_by(.name)[]
+        | [.name, .browser_download_url, (.size // 0 | tostring)]
+        | @tsv
+    ' <<< "$rel_json")
+
+    if [[ -z "$tag" || ${#part_names[@]} -eq 0 || -z "$sums_name" || -z "$sums_url" ]]; then
+        echo "❌ Could not locate matching NInfer-all assets for variant '$NINFER_VARIANT' in release '${tag:-unknown}'."
+        return 1
+    fi
+    if [[ "$sums_name" == */* || "$sums_name" == *..* ]]; then
+        echo "❌ Unsafe NInfer-all checksum filename: $sums_name"
+        return 1
+    fi
+
+    first_part="${part_names[0]}"
+    local new_sha="${first_part#ninfer-${NINFER_VARIANT}-}"
+    new_sha="${new_sha%%.tar.zst.*}"
+    if [[ -z "$new_sha" || "$new_sha" == "$first_part" || ! "$new_sha" =~ ^[0-9a-f]+$ ]]; then
+        echo "❌ Unexpected NInfer-all archive name: $first_part"
+        return 1
+    fi
+
+    local expected_part_count="${#part_names[@]}"
+    local idx part_suffix
+    for ((idx = 0; idx < expected_part_count; idx++)); do
+        part_suffix="${part_names[idx]}"
+        if [[ "$part_suffix" != "ninfer-${NINFER_VARIANT}-${new_sha}.tar.zst."* ]]; then
+            echo "❌ Mixed NInfer-all archive revisions found: $first_part vs $part_suffix"
+            return 1
+        fi
+    done
+
+    if [[ -n "$old_sha" && "${old_sha:0:${#new_sha}}" == "$new_sha" ]]; then
+        echo "✅ NInfer-all is up to date: ${old_ver:-$tag} (${old_sha:0:12})"
+        return 0
+    elif [[ -z "$old_sha" && -n "$old_ver" && "$old_ver" == "$tag" ]]; then
+        echo "✅ NInfer-all is up to date: $old_ver"
+        return 0
+    fi
+
+    local size_mb=$((total_size / 1024 / 1024))
+    echo "📦 NInfer-all: ${old_ver:-not installed}${old_sha:+ (${old_sha:0:12})} -> $tag ($new_sha) [${published:-unknown}, ~${size_mb} MiB, ${expected_part_count} part(s)]"
+    print_github_compare "$NINFER_REPO" "$old_sha" "$new_sha"
+
+    if [[ "$check_only" -eq 1 ]]; then
+        return 0
+    fi
+
+    (
+        local tmp_dir="" stage_dir=""
+        cleanup_ninfer_update() {
+            [[ -n "$tmp_dir" ]] && rm -rf "$tmp_dir"
+            [[ -n "$stage_dir" ]] && rm -rf "$stage_dir"
+        }
+        trap cleanup_ninfer_update EXIT
+
+        tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/ninfer-update.XXXXXX") || exit 1
+        mkdir -p "$NINFER_BASE_DIR" || exit 1
+        stage_dir=$(mktemp -d "$NINFER_BASE_DIR/.staging.XXXXXX") || exit 1
+
+        echo "📥 Downloading $sums_name and ${expected_part_count} archive part(s)..."
+        curl -fL --retry 3 -o "$tmp_dir/$sums_name" "$sums_url" || exit 1
+        local -a part_paths=()
+        for ((idx = 0; idx < expected_part_count; idx++)); do
+            echo "  -> ${part_names[idx]}"
+            curl -fL --retry 3 -o "$tmp_dir/${part_names[idx]}" "${part_urls[idx]}" || exit 1
+            part_paths+=("$tmp_dir/${part_names[idx]}")
+        done
+
+        echo "🔐 Verifying SHA-256..."
+        (cd "$tmp_dir" && sha256sum -c "$sums_name") || exit 1
+
+        echo "🔍 Validating archive layout..."
+        local top_dir=""
+        if ! top_dir=$(cat "${part_paths[@]}" | tar --zstd -tf - | awk -F/ '
+            {
+                p = $0
+                sub(/^\.\//, "", p)
+                if (p == "" || p == ".") next
+                if (p ~ /^\// || p ~ /(^|\/)\.\.(\/|$)/) { print "UNSAFE:" p; exit 2 }
+                sub(/\/.*/, "", p)
+                if (root == "") { root = p }
+                else if (p != root) { print "MULTI:" root ":" p; exit 3 }
+            }
+            END {
+                if (root == "") exit 4
+                print root
+            }
+        '); then
+            echo "❌ Archive layout validation failed: ${top_dir:-empty}"
+            exit 1
+        fi
+        if [[ -z "$top_dir" || "$top_dir" == UNSAFE:* || "$top_dir" == MULTI:* || "$top_dir" != ninfer-${NINFER_VARIANT}-* ]]; then
+            echo "❌ Unexpected top-level archive directory: '${top_dir:-empty}'"
+            exit 1
+        fi
+
+        echo "📦 Extracting into staging directory..."
+        cat "${part_paths[@]}" | tar --zstd -xf - -C "$stage_dir" || exit 1
+
+        local staged_new="$stage_dir/$top_dir"
+        local new_ver_out
+        if ! new_ver_out=$(LD_LIBRARY_PATH="/run/opengl-driver/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$staged_new/ninfer-serve" --version); then
+            echo "❌ Verification failed for $staged_new/ninfer-serve"
+            exit 1
+        fi
+
+        local new_dir="$NINFER_BASE_DIR/$top_dir"
+        local backup_dir=""
+        if [[ -e "$new_dir" ]]; then
+            backup_dir="$NINFER_BASE_DIR/.old-${top_dir}.$$"
+            mv "$new_dir" "$backup_dir" || exit 1
+        fi
+        if ! mv "$staged_new" "$new_dir"; then
+            [[ -n "$backup_dir" && -e "$backup_dir" ]] && mv "$backup_dir" "$new_dir"
+            echo "❌ Failed to move verified build into $new_dir"
+            exit 1
+        fi
+        if [[ -n "$backup_dir" && -d "$backup_dir" ]]; then
+            rm -rf "$backup_dir"
+        fi
+
+        local d
+        for d in "$NINFER_BASE_DIR"/ninfer-"${NINFER_VARIANT}"-*; do
+            [[ -d "$d" && "$d" != "$new_dir" ]] || continue
+            [[ -f "$d/BUILD-INFO.json" && -x "$d/ninfer-serve" ]] || continue
+            echo "🧹 Removing old build: $(basename "$d")"
+            rm -rf "$d"
+        done
+
+        echo "✅ NInfer-all updated: $new_ver_out"
+    )
+}
+
+update_polystrata() {
+    local check_only="${1:-0}"
+
+    if ! command -v git >/dev/null 2>&1; then
+        echo "❌ Error: 'git' is required to update PolyStrata."
+        return 1
+    fi
+    if [[ ! -d "$POLY_DIR/.git" ]]; then
+        echo "ℹ️  PolyStrata is not installed at $POLY_DIR (run 'ai-local setup-flash-coder')."
+        return 0
+    fi
+
+    local old_head
+    old_head=$(git -C "$POLY_DIR" rev-parse HEAD) || return 1
+
+    if [[ "$check_only" -eq 1 ]]; then
+        local remote_head=""
+        if ! remote_head=$(git -C "$POLY_DIR" ls-remote origin refs/heads/main 2>/dev/null | awk '{print $1}') || [[ -z "$remote_head" ]]; then
+            echo "❌ Failed to query PolyStrata remote HEAD."
+            return 1
+        fi
+        if [[ "$remote_head" == "$old_head" ]]; then
+            echo "✅ PolyStrata is up to date (${old_head:0:9})"
+        else
+            echo "📦 PolyStrata: ${old_head:0:9} -> ${remote_head:0:9}"
+            if command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+                print_github_compare "$POLY_REPO" "$old_head" "$remote_head"
+            fi
+        fi
+        return 0
+    fi
+
+    echo "🔄 Updating PolyStrata via ./setup.sh --update..."
+    (
+        cd "$POLY_DIR" || exit 1
+        LD_LIBRARY_PATH="/run/opengl-driver/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./setup.sh --update || exit 1
+    ) || return 1
+
+    local new_head
+    new_head=$(git -C "$POLY_DIR" rev-parse HEAD) || return 1
+    if [[ "$new_head" != "$old_head" ]]; then
+        local total
+        total=$(git -C "$POLY_DIR" rev-list --count "$old_head..$new_head" 2>/dev/null || echo "0")
+        echo "  Changes ($total commit(s)):"
+        git -C "$POLY_DIR" log --oneline -n 25 "$old_head..$new_head" | sed 's/^/    - /'
+        if [[ "$total" -gt 25 ]]; then
+            echo "    ... and $((total - 25)) more commit(s)"
+        fi
+    fi
+    echo "✅ PolyStrata HEAD: ${new_head:0:9}"
+}
+
+cmd_update() {
+    local check_only=0
+    local target="all"
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --check|check)
+                check_only=1
+                ;;
+            ninfer|ninfer-all)
+                target="ninfer"
+                ;;
+            polystrata|poly|strata)
+                target="polystrata"
+                ;;
+            all)
+                target="all"
+                ;;
+            *)
+                echo "Usage: ai-local update [--check] [all|ninfer|polystrata]"
+                return 1
+                ;;
+        esac
+        shift
+    done
+
+    if [[ "$check_only" -eq 0 ]] && is_server_running; then
+        echo "❌ Local AI server is currently running. Stop it first with 'ai-local stop' (or use 'ai-local update --check')."
+        return 1
+    fi
+
+    local rc=0
+    if [[ "$target" == "all" || "$target" == "ninfer" ]]; then
+        update_ninfer "$check_only" || rc=1
+    fi
+    if [[ "$target" == "all" || "$target" == "polystrata" ]]; then
+        update_polystrata "$check_only" || rc=1
+    fi
+    return "$rc"
 }
 
 tail_log() {
@@ -1073,8 +1410,15 @@ main() {
         setup-ninfer-qwen4|install-ninfer-qwen4)
             setup_ninfer "qwen4"
             ;;
+        setup-ninfer-swift|install-ninfer-swift)
+            setup_ninfer "swift"
+            ;;
         setup-ninfer-qwen4-uncensored|install-ninfer-qwen4-uncensored)
             setup_ninfer "qwen4-uncensored"
+            ;;
+        update)
+            shift
+            cmd_update "$@"
             ;;
         status)
             show_status
@@ -1087,18 +1431,21 @@ main() {
             echo "Usage: ai-local [COMMAND] [ARGS]"
             echo ""
             echo "Profiles:"
-            echo "  fast / ninfer-qwen4         Qwen4 35B-A3B UD-Q4_K_M · 128k (NInfer, ~105.5-113.9 tok/s)"
-            echo "  fast-xhigh / qwen4-xhigh    Qwen4 35B-A3B UD-Q4_K_M · 128k (xhigh + budget 6k + post-thinking)"
+            echo "  fast / ninfer-qwen4         Qwen4 35B-A3B UD-Q4_K_M · 128k (NInfer, ~132-141 tok/s)"
+            echo "  fast-xhigh / smart-xhigh    Qwen4 35B-A3B UD-Q4_K_M · 128k (xhigh + budget 6k + post-thinking)"
             echo "  ninfer-qwen4-64             Qwen4 35B-A3B UD-Q4_K_M · 64k (lighter RAM)"
             echo "  ninfer-qwen4-64-xhigh       Qwen4 35B-A3B UD-Q4_K_M · 64k (xhigh + budget 6k + lighter RAM)"
-            echo "  qwen4-256 / ninfer-qwen4-256 Qwen4 35B-A3B UD-Q4_K_M · 256k (~101-130 tok/s, tight RAM)"
-            echo "  qwen4-256-xhigh             Qwen4 35B-A3B UD-Q4_K_M · 256k (xhigh + budget 6k)"
-            echo "  uncensored                  Qwen4 35B-A3B NVFP4 Abliterated · 128k (NInfer, ~78-83 tok/s)"
-            echo "  uncensored-xhigh            Qwen4 35B-A3B NVFP4 Abliterated · 128k (xhigh + budget 6k + post-thinking)"
-            echo "  uncensored-64               Qwen4 35B-A3B NVFP4 Abliterated · 64k (lighter RAM)"
-            echo "  uncensored-64-xhigh         Qwen4 35B-A3B NVFP4 Abliterated · 64k (xhigh + budget 6k + lighter RAM)"
-            echo "  flash-coder                 Qwen3.8-Flash-Next Coder · 64k (PolyStrata, ~44.5-50.5 tok/s)"
-            echo "  smart / flash-coder-128     Qwen3.8-Flash-Next Coder · 128k (PolyStrata, ~37-41 tok/s)"
+            echo "  fast-256 / qwen4-256        Qwen4 35B-A3B UD-Q4_K_M · 256k (sk4v4 + vision, ~5.1k pp, ~127 tok/s)"
+            echo "  fast-256-xhigh / qwen4-256-xhigh Qwen4 35B-A3B UD-Q4_K_M · 256k (xhigh + budget 6k + sk4v4 + vision)"
+            echo "  turbo / swift               Swift Qwen4 35B-A3B IQ4_XS · 128k (NInfer, ~153-168 tok/s)"
+            echo "  turbo-xhigh / swift-xhigh   Swift Qwen4 35B-A3B IQ4_XS · 128k (xhigh + budget 6k, ~95-103 tok/s)"
+            echo "  swift-64 / swift-64-xhigh   Swift Qwen4 35B-A3B IQ4_XS · 64k (lighter RAM)"
+            echo "  uncensored                  Qwen4 35B-A3B Uncensored Q4_K_M · 128k (DealignAI, NInfer v4)"
+            echo "  uncensored-xhigh            Qwen4 35B-A3B Uncensored Q4_K_M · 128k (xhigh + budget 6k + post-thinking)"
+            echo "  uncensored-64               Qwen4 35B-A3B Uncensored Q4_K_M · 64k (lighter RAM)"
+            echo "  uncensored-64-xhigh         Qwen4 35B-A3B Uncensored Q4_K_M · 64k (xhigh + budget 6k + lighter RAM)"
+            echo "  smart / flash-coder         Qwen3.8-Flash-Next Coder · 64k (PolyStrata, ~39-47 tok/s)"
+            echo "  smart-128 / flash-coder-128 Qwen3.8-Flash-Next Coder · 128k (PolyStrata, ~37-41 tok/s)"
             echo ""
             echo "Commands:"
             echo "  status                      Show server health, context, VRAM, RAM and active mode"
@@ -1108,8 +1455,10 @@ main() {
             echo "  mode [mode|toggle]          Switch mode or toggle across active profiles"
             echo "  toggle                      Cycle: ninfer-qwen4 -> ninfer-qwen4-xhigh -> flash-coder -> flash-coder-128"
             echo "  setup-ninfer-qwen4          Download Qwen4-35B-A3B UD-Q4_K_M + Q8_0 ngram table"
-            echo "  setup-ninfer-qwen4-uncensored Download Qwen4 NVFP4 Abliterated + Q8_0 ngram table"
+            echo "  setup-ninfer-swift          Download Swift Qwen4-35B-A3B IQ4_XS + Q8_0 ngram table"
+            echo "  setup-ninfer-qwen4-uncensored Download Qwen4 Uncensored DealignAI Q4_K_M (v4) + Q8_0 ngram table"
             echo "  setup-flash-coder [Q] [CTX] Install PolyStrata + Qwen3.8-Flash-Next Coder (default: IQ1_M, 65536)"
+            echo "  update [--check] [target]   Update NInfer-all & PolyStrata (target: all|ninfer|polystrata)"
             echo "  log                         Tail active server log in real time"
             ;;
         *)

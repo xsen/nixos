@@ -98,6 +98,11 @@ in
       executable = true;
       force = true;
     };
+    ".local/bin/ai-ab" = {
+      source = ./scripts/ai-ab.sh;
+      executable = true;
+      force = true;
+    };
 
     ".local/share/icons/start-apps-icon.png".source = ./images/start-apps-icon.png;
     ".local/share/applications/launch-apps.desktop".text = ''

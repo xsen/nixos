@@ -89,6 +89,7 @@
       "command(pi)",
       "command(timeout 900 pi)",
       "command(ai-local)",
+      "command(ai-ab)",
       "mcp(chrome_devtools/*)",
       "mcp(chrome-devtools/*)",
       "mcp(playwright/*)",

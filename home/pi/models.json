@@ -54,8 +54,8 @@
           "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }
         },
         {
-          "id": "qwen4-35b-a3b-nvfp4-abliterated",
-          "name": "Qwen4 35B-A3B NVFP4 Abliterated 128k (NInfer)",
+          "id": "qwen4-35b-a3b-uncensored-q4_k_m",
+          "name": "Qwen4 35B-A3B Uncensored Q4_K_M 128k (NInfer)",
           "reasoning": true,
           "thinkingLevelMap": {
             "off": "off",
@@ -72,8 +72,8 @@
           "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }
         },
         {
-          "id": "qwen4-35b-a3b-nvfp4-abliterated-xhigh",
-          "name": "Qwen4 35B-A3B NVFP4 Abliterated xhigh 128k (NInfer)",
+          "id": "qwen4-35b-a3b-uncensored-q4_k_m-xhigh",
+          "name": "Qwen4 35B-A3B Uncensored Q4_K_M xhigh 128k (NInfer)",
           "reasoning": true,
           "thinkingLevelMap": {
             "off": "off",
