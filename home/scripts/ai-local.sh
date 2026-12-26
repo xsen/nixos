@@ -44,7 +44,174 @@ PI_SETTINGS_CONFIG="$PI_AGENT_DIR/settings.json"
 HOST="127.0.0.1"
 PORT="18080"
 
+# Runtime launch overrides (CLI flags / env vars)
+DESKTOP_EXPERT_CACHE_MIB=4096
+OVERRIDE_CTX=""
+OVERRIDE_EXPERT_CACHE_MIB="${AI_LOCAL_EXPERT_CACHE_MIB:-auto}"
+OVERRIDE_VISION=""
+OVERRIDE_UNCENSORED=0
+MUSE_UNCENSORED_LORA_REPO="WaveCut/Muse-Glimmer-1.5-30B-OpenUncensored-LoRA-NInfer-all"
+MUSE_UNCENSORED_LORA_FILE="Muse-Glimmer-1.5-30B-OpenUncensored.gguf"
+LAUNCH_OVERRIDES_SET=0
+POSITIONAL_ARGS=()
+
 mkdir -p "$DATA_DIR" "$STATE_DIR"
+
+parse_ctx_size() {
+    local raw="$1"
+    local val
+    if [[ "$raw" =~ ^([0-9]+)[kK]$ ]]; then
+        if (( ${#BASH_REMATCH[1]} > 6 )); then
+            echo "❌ Invalid --ctx value: '$raw' (out of range)" >&2
+            return 1
+        fi
+        val=$(( 10#${BASH_REMATCH[1]} * 1024 ))
+    elif [[ "$raw" =~ ^[0-9]+$ ]]; then
+        if (( ${#raw} > 9 )); then
+            echo "❌ Invalid --ctx value: '$raw' (out of range)" >&2
+            return 1
+        fi
+        val=$(( 10#$raw ))
+    else
+        echo "❌ Invalid --ctx value: '$raw' (expected e.g. 64k, 128k, 256k, or integer >= 1024)" >&2
+        return 1
+    fi
+    if (( val < 1024 )); then
+        echo "❌ Invalid --ctx value: '$raw' (must be >= 1024 tokens)" >&2
+        return 1
+    fi
+    echo "$val"
+}
+
+parse_expert_cache_mib() {
+    local raw="$1"
+    local lower="${raw,,}"
+    if [[ "$lower" == "auto" ]]; then
+        echo "auto"
+        return 0
+    fi
+    if [[ "$raw" =~ ^[0-9]+$ ]]; then
+        echo "$(( 10#$raw ))"
+        return 0
+    fi
+    echo "❌ Invalid --expert-cache-mib value: '$raw' (expected 'auto' or integer MiB >= 0)" >&2
+    return 1
+}
+
+format_ctx_label() {
+    local ctx="$1"
+    if (( ctx % 1024 == 0 )); then
+        echo "$(( ctx / 1024 ))k"
+    else
+        echo "${ctx}"
+    fi
+}
+
+parse_launch_flags() {
+    POSITIONAL_ARGS=()
+    OVERRIDE_CTX=""
+    OVERRIDE_VISION=""
+    OVERRIDE_UNCENSORED=0
+    LAUNCH_OVERRIDES_SET=0
+    local cache_flag_set=0
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --ctx|--context)
+                if [[ $# -lt 2 ]]; then
+                    echo "❌ Missing value for $1" >&2
+                    exit 1
+                fi
+                OVERRIDE_CTX=$(parse_ctx_size "$2") || exit 1
+                LAUNCH_OVERRIDES_SET=1
+                shift 2
+                ;;
+            --ctx=*|--context=*)
+                OVERRIDE_CTX=$(parse_ctx_size "${1#*=}") || exit 1
+                LAUNCH_OVERRIDES_SET=1
+                shift
+                ;;
+            --expert-cache-mib|--cache)
+                if [[ $# -lt 2 ]]; then
+                    echo "❌ Missing value for $1" >&2
+                    exit 1
+                fi
+                OVERRIDE_EXPERT_CACHE_MIB=$(parse_expert_cache_mib "$2") || exit 1
+                cache_flag_set=1
+                LAUNCH_OVERRIDES_SET=1
+                shift 2
+                ;;
+            --expert-cache-mib=*|--cache=*)
+                OVERRIDE_EXPERT_CACHE_MIB=$(parse_expert_cache_mib "${1#*=}") || exit 1
+                cache_flag_set=1
+                LAUNCH_OVERRIDES_SET=1
+                shift
+                ;;
+            --desktop|--safe-vram)
+                OVERRIDE_EXPERT_CACHE_MIB="$DESKTOP_EXPERT_CACHE_MIB"
+                cache_flag_set=1
+                LAUNCH_OVERRIDES_SET=1
+                shift
+                ;;
+            --vision)
+                OVERRIDE_VISION="1"
+                LAUNCH_OVERRIDES_SET=1
+                shift
+                ;;
+            --no-vision)
+                OVERRIDE_VISION="0"
+                LAUNCH_OVERRIDES_SET=1
+                shift
+                ;;
+            --uncensored)
+                OVERRIDE_UNCENSORED=1
+                LAUNCH_OVERRIDES_SET=1
+                shift
+                ;;
+            -h|--help|help)
+                print_help
+                exit 0
+                ;;
+            --)
+                shift
+                POSITIONAL_ARGS+=("$@")
+                break
+                ;;
+            --*|-?*)
+                echo "❌ Unknown option: $1" >&2
+                echo "Run 'ai-local --help' for usage." >&2
+                exit 1
+                ;;
+            *)
+                POSITIONAL_ARGS+=("$1")
+                shift
+                ;;
+        esac
+    done
+
+    if (( cache_flag_set == 0 )); then
+        OVERRIDE_EXPERT_CACHE_MIB=$(parse_expert_cache_mib "${AI_LOCAL_EXPERT_CACHE_MIB:-auto}") || exit 1
+    fi
+}
+
+detect_running_expert_cache() {
+    local pid args
+    pid=$(find_server_pids | head -n 1 || true)
+    if [[ -z "$pid" || ! -r "/proc/$pid/cmdline" ]]; then
+        echo "unknown"
+        return 0
+    fi
+    args=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)
+    if [[ -z "$args" ]]; then
+        echo "unknown"
+        return 0
+    fi
+    if [[ "$args" =~ --expert-cache-mib[=\ ]([^[:space:]]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    else
+        echo "auto"
+    fi
+}
 
 polystrata_root() {
     if [[ -d "$POLY_DIR/terminal" ]]; then
@@ -220,8 +387,12 @@ update_pi_config() {
     local norm_mode="$4"
 
     local thinking_level="high"
-    if [[ "$norm_mode" == *-xhigh ]]; then
+    if [[ "$norm_mode" == *-xhigh || "$norm_mode" == ninfer-muse* ]]; then
         thinking_level="xhigh"
+    fi
+    local input_json='["text"]'
+    if [[ "${5:-0}" == "1" ]]; then
+        input_json='["text","image"]'
     fi
 
     local models_filter='
@@ -256,7 +427,7 @@ update_pi_config() {
                   "name": $name,
                   "reasoning": true,
                   "thinkingLevelMap": $tmap,
-                  "input": ["text"],
+                  "input": $input_caps,
                   "contextWindow": ($ctx | tonumber? // 65536),
                   "maxTokens": 32768,
                   "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
@@ -273,7 +444,8 @@ update_pi_config() {
         --arg active_id "$active_model_id" \
         --arg ctx "$ctx" \
         --arg name "$mode_name" \
-        --arg baseURL "http://$HOST:$PORT/v1"
+        --arg baseURL "http://$HOST:$PORT/v1" \
+        --argjson input_caps "$input_json"
 
     local settings_filter='
       .defaultProvider = "local-llama" |
@@ -588,6 +760,24 @@ ninfer_profile_spec() {
             m_repo="WaveCut/Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-NInfer-all"
             m_file="Qwen4-35B-A3B-Uncensored-DealignAI-Q4_K_M-ninferall-v4.ninfer"
             ;;
+        muse)
+            m_repo="WaveCut/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS-NInfer-all"
+            m_file="Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS-ninferall-v4.ninfer"
+            ng_pair=""
+            extra="--spec none --embedding-residency host --kv-dtype sk4v4 --post-thinking --reasoning-loop conclude"
+            ;;
+        muse-128)
+            m_repo="WaveCut/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS-NInfer-all"
+            m_file="Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS-ninferall-v4.ninfer"
+            ng_pair=""
+            extra="--spec none --embedding-residency host --kv-dtype sk4v2 --post-thinking --reasoning-loop conclude"
+            ;;
+        muse-iq2s)
+            m_repo="WaveCut/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ2_S-NInfer-all"
+            m_file="Muse-Glimmer-1.5-30B-GSQ-RCO-IQ2_S-ninferall-v4.ninfer"
+            ng_pair=""
+            extra="--spec none --embedding-residency host --kv-dtype sk4v4 --post-thinking --reasoning-loop conclude --vision --vision-residency overlay"
+            ;;
         *)
             return 1
             ;;
@@ -603,6 +793,8 @@ ninfer_setup_cmd() {
         qwen4|qwen4-xhigh)                       echo "setup-ninfer-qwen4" ;;
         swift|swift-xhigh)                       echo "setup-ninfer-swift" ;;
         qwen4-uncensored|qwen4-uncensored-xhigh) echo "setup-ninfer-qwen4-uncensored" ;;
+        muse|muse-128)                           echo "setup-ninfer-muse" ;;
+        muse-iq2s)                               echo "setup-ninfer-muse-iq2s" ;;
         *)                                       echo "setup-ninfer-$1" ;;
     esac
 }
@@ -710,6 +902,124 @@ start_ninfer_server() {
         require_ninfer_artifact "N-gram table" "$ng_path" "$setup_cmd"
         cmd_args+=(--ngram-table "$ng_path")
     fi
+    local kv_display=""
+    local vision_display="off"
+    local browser_hint="OK"
+    LAST_VISION_ENABLED=0
+    if [[ "$profile" == "muse-iq2s" ]]; then
+        local use_vis=1
+        if [[ "$OVERRIDE_VISION" == "0" ]]; then
+            use_vis=0
+        fi
+        if (( use_vis == 1 )); then
+            LAST_VISION_ENABLED=1
+            if (( ctx_size <= 131072 )); then
+                kv_display="sk4v4"
+                extra_flags=$(sed -E "s/--kv-dtype [^ ]+/--kv-dtype ${kv_display}/" <<< "$extra_flags")
+                vision_display="on (overlay, full 16384)"
+                browser_hint="OK with video (~420-500 MiB free; add --ctx 256k for 256k)"
+            else
+                kv_display="sk2v2"
+                extra_flags=$(sed -E "s/--kv-dtype [^ ]+/--kv-dtype ${kv_display}/" <<< "$extra_flags")
+                extra_flags="$extra_flags --vision-max-merged 1024 --no-cuda-graph"
+                vision_display="on (overlay, max-merged 1024, no-cuda-graph)"
+                browser_hint="OK with video (~515-590 MiB free)"
+            fi
+        else
+            extra_flags=$(sed -E 's/(^|[[:space:]])--vision-residency[[:space:]]+[^[:space:]]+([[:space:]]|$)/ /g; s/(^|[[:space:]])--vision([[:space:]]|$)/ /g' <<< "$extra_flags")
+            if (( ctx_size <= 131072 )); then
+                kv_display="sk4v4"
+                browser_hint="OK with video (~520-600 MiB free)"
+            else
+                kv_display="sk4v2"
+                browser_hint="OK with video (~520-600 MiB free)"
+            fi
+            extra_flags=$(sed -E "s/--kv-dtype [^ ]+/--kv-dtype ${kv_display}/" <<< "$extra_flags")
+        fi
+    elif [[ "$profile" == muse* ]]; then
+        if [[ "$OVERRIDE_VISION" == "1" ]]; then
+            LAST_VISION_ENABLED=1
+            local mm=1024
+            if (( ctx_size <= 32768 )); then
+                mm=2048
+            fi
+            if (( ctx_size <= 49152 )); then
+                kv_display="sk4v4"
+            elif (( ctx_size <= 65536 )); then
+                kv_display="sk4v2"
+            else
+                kv_display="sk2v2"
+                if (( ctx_size > 131072 )); then
+                    echo "⚠️  Warning: Muse IQ3_XXS with --vision above 128k likely exceeds 12 GB VRAM."
+                fi
+            fi
+            extra_flags=$(sed -E "s/--kv-dtype [^ ]+/--kv-dtype ${kv_display}/" <<< "$extra_flags")
+            extra_flags="$extra_flags --vision --vision-residency overlay --vision-max-merged $mm --no-cuda-graph"
+            vision_display="on (overlay, max-merged $mm, no-cuda-graph)"
+            if (( ctx_size <= 32768 )); then
+                browser_hint="OK (~266-288 MiB free)"
+            else
+                browser_hint="CLOSE BROWSER (~226-304 MiB free without browser)"
+            fi
+        else
+            if (( ctx_size <= 98304 )); then
+                kv_display="sk4v4"
+                browser_hint="OK (~350-448 MiB free)"
+            elif (( ctx_size <= 163840 )); then
+                kv_display="sk4v2"
+                browser_hint="LIGHT BROWSING (~310-370 MiB free; close video for 160k)"
+            else
+                kv_display="sk2v2"
+                browser_hint="CLOSE BROWSER (~292-388 MiB free without browser)"
+            fi
+            extra_flags=$(sed -E "s/--kv-dtype [^ ]+/--kv-dtype ${kv_display}/" <<< "$extra_flags")
+            if (( ctx_size > 196608 )); then
+                extra_flags="$extra_flags --no-cuda-graph"
+            fi
+        fi
+    else
+        if [[ "$OVERRIDE_VISION" == "0" ]]; then
+            extra_flags=$(sed -E 's/(^|[[:space:]])--vision-residency[[:space:]]+[^[:space:]]+([[:space:]]|$)/ /g; s/(^|[[:space:]])--vision([[:space:]]|$)/ /g' <<< "$extra_flags")
+            vision_display="off"
+        elif [[ "$extra_flags" =~ (^|[[:space:]])--vision([[:space:]]|$) ]]; then
+            vision_display="on (overlay)"
+            LAST_VISION_ENABLED=1
+        elif [[ "$OVERRIDE_VISION" == "1" ]]; then
+            extra_flags="$extra_flags --vision"
+            vision_display="on (overlay)"
+            LAST_VISION_ENABLED=1
+        fi
+        if [[ "$extra_flags" =~ --kv-dtype[[:space:]]+([^[:space:]]+) ]]; then
+            kv_display="${BASH_REMATCH[1]}"
+        fi
+        if [[ "$OVERRIDE_EXPERT_CACHE_MIB" != "auto" ]]; then
+            browser_hint="OK with video (expert cache ${OVERRIDE_EXPERT_CACHE_MIB} MiB)"
+        else
+            browser_hint="CAREFUL (auto target 384 MiB; add --desktop for browser/resize)"
+        fi
+    fi
+
+    local lora_display="off"
+    if (( OVERRIDE_UNCENSORED == 1 )); then
+        if [[ "$profile" == muse* ]]; then
+            local lora_path="$NINFER_MODELS_DIR/$MUSE_UNCENSORED_LORA_FILE"
+            if ! ninfer_file_ready "$lora_path"; then
+                download_ninfer_artifact "$MUSE_UNCENSORED_LORA_REPO" "$MUSE_UNCENSORED_LORA_FILE"
+            fi
+            cmd_args+=(--lora "$lora_path")
+            lora_display="OpenUncensored (disable per-request with \"lora\": [])"
+        else
+            echo "ℹ️  Note: --uncensored LoRA flag is Muse Glimmer-only; for Qwen4 use 'ai-local uncensored'."
+        fi
+    fi
+
+    if [[ "$OVERRIDE_EXPERT_CACHE_MIB" != "auto" ]]; then
+        if [[ "$profile" == muse* ]]; then
+            echo "ℹ️  Note: --expert-cache-mib / --desktop is MoE-only; ignoring for dense Muse Glimmer."
+        else
+            cmd_args+=(--expert-cache-mib "$OVERRIDE_EXPERT_CACHE_MIB")
+        fi
+    fi
     if [[ -n "$extra_flags" ]]; then
         local -a parsed_flags
         read -r -a parsed_flags <<< "$extra_flags"
@@ -723,12 +1033,23 @@ start_ninfer_server() {
         return 0
     fi
 
+    local cache_display="$OVERRIDE_EXPERT_CACHE_MIB"
+    if [[ "$profile" == muse* ]]; then
+        cache_display="n/a (dense)"
+    elif [[ "$cache_display" != "auto" ]]; then
+        cache_display="${cache_display} MiB"
+    fi
+
     echo "============================================================"
     echo "🚀 Starting NInfer-all ($profile)"
     echo "============================================================"
     echo "📦 Model:          $m_file"
     echo "🌐 Endpoint:       http://$HOST:$PORT/v1"
-    echo "🧠 Context:        $ctx_size tokens"
+    echo "🧠 Context:        $ctx_size tokens (${kv_display:-default})"
+    echo "👁️  Vision:         $vision_display"
+    echo "🔓 LoRA:           $lora_display"
+    echo "🖥️  Browser:        $browser_hint"
+    echo "🎮 Expert Cache:   $cache_display"
     echo "📝 Logs:           $NINFER_LOG_FILE"
     echo "============================================================"
 
@@ -787,11 +1108,26 @@ get_profile_params() {
         ninfer-qwen4-uncensored-64-xhigh|qwen4-uncensored-64-xhigh|uncensored-64-xhigh)
             echo "ninfer:qwen4-uncensored-xhigh|qwen4-35b-a3b-uncensored-q4_k_m-xhigh|65536|Qwen4 35B-A3B Uncensored Q4_K_M xhigh 64k (NInfer)|MoE 35B-A3B DealignAI Q4_K_M Host + sk4v4 + vision + xhigh(6k) + post-thinking 64k (v4)|ninfer-qwen4-uncensored-64-xhigh"
             ;;
-        flash-coder|qwen38-coder|flash|coder|smart)
-            echo "polystrata:coder|qwen3.8-flash-next-coder|65536|Qwen3.8-Flash-Next Coder 64k (PolyStrata)|Pruned 256-Expert MoE 64k · ~39-47 tok/s|flash-coder"
+        ninfer-muse|muse|muse-64|smart)
+            echo "ninfer:muse|muse-glimmer-1.5-30b|65536|Muse Glimmer 1.5 30B IQ3_XXS 64k (NInfer)|Dense 30B IQ3_XXS · max quality · 15 GiB RAM · ~39-42 tok/s|ninfer-muse"
             ;;
-        flash-coder-128|qwen38-coder-128|flash-128|smart-128)
-            echo "polystrata:coder|qwen3.8-flash-next-coder|131072|Qwen3.8-Flash-Next Coder 128k (PolyStrata)|Pruned 256-Expert MoE 128k · ~37-41 tok/s|flash-coder-128"
+        ninfer-muse-96|muse-96|smart-96)
+            echo "ninfer:muse|muse-glimmer-1.5-30b|98304|Muse Glimmer 1.5 30B IQ3_XXS 96k (NInfer)|Dense 30B IQ3_XXS · 96k sk4v4 · 15 GiB RAM · ~39-42 tok/s|ninfer-muse-96"
+            ;;
+        ninfer-muse-128|muse-128|smart-128)
+            echo "ninfer:muse-128|muse-glimmer-1.5-30b|131072|Muse Glimmer 1.5 30B IQ3_XXS 128k (NInfer)|Dense 30B IQ3_XXS · 128k sk4v2 · 15 GiB RAM · ~39-42 tok/s|ninfer-muse-128"
+            ;;
+        ninfer-muse-iq2s|muse-iq2s|muse2|iq2s|smart-browser|smart-b)
+            echo "ninfer:muse-iq2s|muse-glimmer-1.5-30b-iq2s|131072|Muse Glimmer 1.5 30B IQ2_S 128k + vision (NInfer)|Dense 30B IQ2_S · 128k sk4v4 + full vision · browser/video OK · ~42-46 tok/s|ninfer-muse-iq2s"
+            ;;
+        ninfer-muse-iq2s-256|muse-iq2s-256|muse2-256|smart-browser-256|smart-b-256)
+            echo "ninfer:muse-iq2s|muse-glimmer-1.5-30b-iq2s|262144|Muse Glimmer 1.5 30B IQ2_S 256k + vision (NInfer)|Dense 30B IQ2_S · 256k sk2v2 + vision mm=1024 · browser/video OK · ~42-46 tok/s|ninfer-muse-iq2s-256"
+            ;;
+        flash-coder|qwen38-coder|flash|coder)
+            echo "polystrata:coder|qwen3.8-flash-next-coder|65536|Qwen3.8-Flash-Next Coder 64k (PolyStrata)|Pruned 256-Expert MoE 64k · ~39-47 tok/s (optional install)|flash-coder"
+            ;;
+        flash-coder-128|qwen38-coder-128|flash-128)
+            echo "polystrata:coder|qwen3.8-flash-next-coder|131072|Qwen3.8-Flash-Next Coder 128k (PolyStrata)|Pruned 256-Expert MoE 128k · ~37-41 tok/s (optional install)|flash-coder-128"
             ;;
         *)
             echo "unknown"
@@ -806,12 +1142,34 @@ apply_mode() {
 
     if [[ "$params" == "unknown" ]]; then
         echo "❌ Unknown mode: $target_mode"
-        echo "Available modes: fast, fast-xhigh, turbo, turbo-xhigh, smart, smart-xhigh, smart-128, qwen4-64, qwen4-64-xhigh, qwen4-256, qwen4-256-xhigh, swift-64, swift-64-xhigh, uncensored, uncensored-xhigh, flash-coder, flash-128"
+        echo "Run 'ai-local guide' for scenarios or 'ai-local --help' for all profiles."
         exit 1
     fi
 
     local engine model_id ctx_size title desc norm_mode
     IFS='|' read -r engine model_id ctx_size title desc norm_mode <<< "$params"
+
+    if [[ -n "$OVERRIDE_CTX" && "$OVERRIDE_CTX" != "$ctx_size" ]]; then
+        local ctx_label
+        ctx_label=$(format_ctx_label "$OVERRIDE_CTX")
+        ctx_size="$OVERRIDE_CTX"
+        if [[ "$title" =~ [[:space:]][0-9]+[kK]([[:space:]]|\(|$) ]]; then
+            title=$(sed -E "s/([[:space:]])[0-9]+[kK]([[:space:]]|\(|$)/\1${ctx_label}\2/" <<< "$title")
+        else
+            title="$title ($ctx_label)"
+        fi
+    fi
+    if [[ "$OVERRIDE_VISION" == "0" ]]; then
+        title="${title/ + vision/}"
+    elif [[ "$OVERRIDE_VISION" == "1" && "$engine" == ninfer:muse* && "$title" != *"+ vision"* ]]; then
+        title="${title/ (NInfer)/ + vision (NInfer)}"
+    fi
+    if (( OVERRIDE_UNCENSORED == 1 )) && [[ "$engine" == ninfer:muse* ]]; then
+        title="${title/ (NInfer)/ uncensored (NInfer)}"
+    fi
+    if [[ -n "$OVERRIDE_CTX" || -n "$OVERRIDE_VISION" || "$OVERRIDE_UNCENSORED" -eq 1 ]]; then
+        desc="${desc%% · *} · overrides active (see Context/KV/Vision below)"
+    fi
 
     echo "============================================================"
     echo "🔄 Switching Local AI Mode to: $title"
@@ -819,7 +1177,11 @@ apply_mode() {
     echo "============================================================"
 
     stop_server
+    LAST_VISION_ENABLED=0
     if [[ "$engine" == polystrata:* ]]; then
+        if [[ "$OVERRIDE_EXPERT_CACHE_MIB" != "auto" ]]; then
+            echo "ℹ️ Note: --expert-cache-mib / --desktop is NInfer-only; ignoring for PolyStrata."
+        fi
         local poly_family="${engine#polystrata:}"
         start_polystrata_server "$poly_family" "$ctx_size"
         local runtime_cfg="$STATE_DIR/strata-${poly_family}-${ctx_size}.json"
@@ -839,7 +1201,7 @@ apply_mode() {
 
     echo "$norm_mode" > "$CURRENT_MODE_FILE"
     update_opencode_config "$model_id" "$ctx_size" "$title"
-    update_pi_config "$model_id" "$ctx_size" "$title" "$norm_mode"
+    update_pi_config "$model_id" "$ctx_size" "$title" "$norm_mode" "$LAST_VISION_ENABLED"
 
     if command -v notify-send >/dev/null 2>&1; then
         notify-send "Local AI" "Режим: $title\n$desc" \
@@ -880,7 +1242,7 @@ cmd_start() {
     local current_mode
     current_mode=$(read_current_mode)
 
-    if is_server_running; then
+    if is_server_running && (( LAUNCH_OVERRIDES_SET == 0 )); then
         if [[ -z "$requested_mode" ]]; then
             local pid
             pid=$(find_server_pids | head -n 1 || echo "unknown")
@@ -923,10 +1285,10 @@ cmd_mode() {
                     apply_mode "ninfer-qwen4-xhigh"
                     ;;
                 ninfer-qwen4-xhigh|ninfer-qwen4-64-xhigh|ninfer-qwen4-256-xhigh)
-                    apply_mode "flash-coder"
+                    apply_mode "ninfer-muse"
                     ;;
-                flash-coder)
-                    apply_mode "flash-coder-128"
+                ninfer-muse|ninfer-muse-96|ninfer-muse-128)
+                    apply_mode "ninfer-muse-iq2s"
                     ;;
                 *)
                     apply_mode "ninfer-qwen4"
@@ -934,7 +1296,7 @@ cmd_mode() {
             esac
             ;;
         "")
-            echo "Usage: ai-local mode [fast|fast-xhigh|turbo|turbo-xhigh|smart|smart-xhigh|smart-128|qwen4-64|qwen4-256|swift-64|uncensored|flash-coder|toggle]"
+            print_guide
             exit 1
             ;;
         *)
@@ -998,6 +1360,14 @@ show_status() {
             fi
             echo "🤖 Active Model:     $model_name"
             echo "🧠 Active Context:   $loaded_ctx tokens"
+            if [[ "$service" == "ninfer" && "$model_name" != muse-glimmer* ]]; then
+                local ec
+                ec=$(detect_running_expert_cache)
+                if [[ "$ec" != "auto" && "$ec" != "unknown" ]]; then
+                    ec="${ec} MiB"
+                fi
+                echo "🎮 Expert Cache:     $ec"
+            fi
         else
             echo "🟠 Server Health:    Unhealthy response on http://$HOST:$PORT/health"
         fi
@@ -1038,7 +1408,7 @@ show_status() {
     echo "🧠 System RAM:       $ram_line"
     echo "💾 Swap / zram:      $swap_line"
     echo "📂 Data Directory:   $DATA_DIR"
-    echo "💡 Quick Switch:     ai-local fast | fast-xhigh | turbo | turbo-xhigh | smart | smart-xhigh | smart-128"
+    echo "💡 Quick Switch:     ai-local guide | fast-xhigh --desktop | smart | smart-browser | turbo"
     echo "============================================================"
 }
 
@@ -1382,25 +1752,120 @@ tail_log() {
     fi
 }
 
+print_guide() {
+    echo "================================================================================"
+    echo "  ai-local — Quick Scenario Guide (RTX 4070 12 GB, 31 GiB RAM)"
+    echo "================================================================================"
+    echo "  SCENARIO                              COMMAND"
+    echo "  ------------------------------------  ----------------------------------------"
+    echo "  Fast + browser/video + vision (128k)  ai-local fast-xhigh --desktop"
+    echo "  Fast + browser/video + vision (256k)  ai-local fast-256-xhigh --desktop"
+    echo "  Max speed, lighter think (128k)       ai-local turbo --desktop"
+    echo ""
+    echo "  Smart (IQ3_XXS, max quality, 64k)     ai-local smart              [browser OK]"
+    echo "  Smart (IQ3_XXS, 128k, no vision)      ai-local smart-128          [light browse]"
+    echo "  Smart (IQ3_XXS, 64k/128k + vision)    ai-local smart --vision     [CLOSE BROWSER]"
+    echo "                                        ai-local smart-128 --vision [CLOSE BROWSER]"
+    echo "  Smart (IQ3_XXS, 256k, no vision)      ai-local smart --ctx 256k   [CLOSE BROWSER]"
+    echo ""
+    echo "  Smart + browser + vision (128k FULL)  ai-local smart-browser      [video OK!]"
+    echo "  Smart + browser + vision (256k)       ai-local smart-browser-256  [video OK!]"
+    echo "  Smart + browser, NO vision (256k)     ai-local smart-browser-256 --no-vision"
+    echo ""
+    echo "  Note: chrome-mcp runs headless with --disable-gpu (0 MiB VRAM)."
+    echo "        Tight VRAM causes Ghostty/browser freezes on resize, NOT slowdowns."
+    echo "================================================================================"
+}
+
+print_help() {
+    print_guide
+    echo ""
+    echo "Usage: ai-local [COMMAND|PROFILE] [OPTIONS]"
+    echo ""
+    echo "Launch Options (start, restart, mode, toggle, or direct profile):"
+    echo "  --ctx SIZE                  Override context (64k, 96k, 128k, 256k, or tokens >= 1024)"
+    echo "  --vision / --no-vision      Enable/disable image & video (auto-tunes Muse KV/resolution)"
+    echo "  --uncensored                Muse only: attach OpenUncensored LoRA (7.5 MB, no extra VRAM)"
+    echo "  --desktop, --safe-vram      Qwen4/Swift MoE: --expert-cache-mib ${DESKTOP_EXPERT_CACHE_MIB} (~1-2 GiB free)"
+    echo "  --expert-cache-mib N|auto   Qwen4/Swift MoE GPU expert cache (alias: --cache; default: auto)"
+    echo "  Env: AI_LOCAL_EXPERT_CACHE_MIB (default: auto; cold start/restart/mode; CLI overrides)"
+    echo ""
+    echo "Core Profiles:"
+    echo "  fast / fast-xhigh           Qwen4 UD-Q4_K_M · 128k + vision (~127-141 / ~87-94 tok/s)"
+    echo "  fast-256 / fast-256-xhigh   Qwen4 UD-Q4_K_M · 256k + vision (~86-127 tok/s)"
+    echo "  smart / muse                Muse 1.5 IQ3_XXS · 64k sk4v4 · max quality (15 GiB, ~39-42 tok/s)"
+    echo "  smart-browser / muse2       Muse 1.5 IQ2_S · 128k sk4v4 + full vision (16 GiB, ~42-46 tok/s)"
+    echo "  smart-browser-256           Muse 1.5 IQ2_S · 256k sk2v2 + vision mm=1024 (browser OK)"
+    echo "  turbo / turbo-xhigh         Swift IQ4_XS · 128k + vision (~153-168 / ~95-103 tok/s)"
+    echo ""
+    echo "More / Legacy Aliases:"
+    echo "  smart-96 / smart-128        Muse IQ3_XXS · 96k (sk4v4) / 128k (sk4v2)"
+    echo "  smart-xhigh                 Alias for fast-xhigh (Qwen4 xhigh 128k)"
+    echo "  ninfer-qwen4-64[-xhigh], swift-64[-xhigh], uncensored[-64][-xhigh]"
+    echo "  flash-coder / flash-coder-128 (optional PolyStrata reinstall)"
+    echo ""
+    echo "Commands:"
+    echo "  guide / profiles            Show the scenario cheat-sheet above"
+    echo "  status                      Show health, context, expert cache, VRAM, RAM and mode"
+    echo "  start [mode] [OPTIONS]      Start server (default: last mode, else default_mode)"
+    echo "  stop | restart [OPTIONS]    Stop or restart daemon"
+    echo "  mode [mode|toggle] [OPTS]   Switch mode or cycle profiles"
+    echo "  toggle [OPTIONS]            Cycle: fast -> fast-xhigh -> smart -> smart-browser"
+    echo "  setup-ninfer-qwen4          Download Qwen4 UD-Q4_K_M + Q8_0 ngram table"
+    echo "  setup-ninfer-muse           Download Muse 1.5 IQ3_XXS (15.13 GiB)"
+    echo "  setup-ninfer-muse-iq2s      Download Muse 1.5 IQ2_S (14.37 GiB)"
+    echo "  setup-ninfer-swift          Download Swift IQ4_XS + Q8_0 ngram table"
+    echo "  setup-ninfer-qwen4-uncensored Download Qwen4 Uncensored DealignAI Q4_K_M (v4)"
+    echo "  setup-flash-coder [Q] [CTX] Reinstall PolyStrata + Flash-Next Coder (default: IQ1_M, 65536)"
+    echo "  update [--check] [target]   Update installed engines (skips PolyStrata if absent)"
+    echo "  log                         Tail active server log"
+}
+
 main() {
     local cmd="${1:-status}"
     case "$cmd" in
         start)
             shift
-            cmd_start "${1:-}"
+            parse_launch_flags "$@"
+            if (( ${#POSITIONAL_ARGS[@]} > 1 )); then
+                echo "❌ Too many arguments for 'start': ${POSITIONAL_ARGS[*]}" >&2
+                echo "Usage: ai-local start [mode] [--ctx SIZE] [--vision|--no-vision] [--uncensored] [--desktop|--expert-cache-mib N|auto]" >&2
+                exit 1
+            fi
+            cmd_start "${POSITIONAL_ARGS[0]:-}"
             ;;
         stop)
             stop_server
             ;;
         restart)
+            shift
+            parse_launch_flags "$@"
+            if (( ${#POSITIONAL_ARGS[@]} > 0 )); then
+                echo "❌ Unexpected arguments for 'restart': ${POSITIONAL_ARGS[*]}" >&2
+                echo "Usage: ai-local restart [--ctx SIZE] [--vision|--no-vision] [--uncensored] [--desktop|--expert-cache-mib N|auto]" >&2
+                exit 1
+            fi
             stop_server
             cmd_start ""
             ;;
         mode)
             shift
-            cmd_mode "${1:-}"
+            parse_launch_flags "$@"
+            if (( ${#POSITIONAL_ARGS[@]} > 1 )); then
+                echo "❌ Too many arguments for 'mode': ${POSITIONAL_ARGS[*]}" >&2
+                echo "Usage: ai-local mode [mode|toggle] [--ctx SIZE] [--vision|--no-vision] [--uncensored] [--desktop|--expert-cache-mib N|auto]" >&2
+                exit 1
+            fi
+            cmd_mode "${POSITIONAL_ARGS[0]:-}"
             ;;
         toggle)
+            shift
+            parse_launch_flags "$@"
+            if (( ${#POSITIONAL_ARGS[@]} > 0 )); then
+                echo "❌ Unexpected arguments for 'toggle': ${POSITIONAL_ARGS[*]}" >&2
+                echo "Usage: ai-local toggle [--ctx SIZE] [--vision|--no-vision] [--uncensored] [--desktop|--expert-cache-mib N|auto]" >&2
+                exit 1
+            fi
             cmd_mode "toggle"
             ;;
         setup-flash-coder|install-flash-coder)
@@ -1409,6 +1874,12 @@ main() {
             ;;
         setup-ninfer-qwen4|install-ninfer-qwen4)
             setup_ninfer "qwen4"
+            ;;
+        setup-ninfer-muse|install-ninfer-muse)
+            setup_ninfer "muse"
+            ;;
+        setup-ninfer-muse-iq2s|install-ninfer-muse-iq2s|setup-ninfer-smart-browser)
+            setup_ninfer "muse-iq2s"
             ;;
         setup-ninfer-swift|install-ninfer-swift)
             setup_ninfer "swift"
@@ -1426,47 +1897,24 @@ main() {
         log|logs)
             tail_log
             ;;
+        guide|profiles|list)
+            print_guide
+            ;;
         -h|--help|help)
-            echo "Local AI CLI & Daemon Controller (Qwen4-35B-A3B + Qwen3.8-Flash-Next Coder)"
-            echo "Usage: ai-local [COMMAND] [ARGS]"
-            echo ""
-            echo "Profiles:"
-            echo "  fast / ninfer-qwen4         Qwen4 35B-A3B UD-Q4_K_M · 128k (NInfer, ~132-141 tok/s)"
-            echo "  fast-xhigh / smart-xhigh    Qwen4 35B-A3B UD-Q4_K_M · 128k (xhigh + budget 6k + post-thinking)"
-            echo "  ninfer-qwen4-64             Qwen4 35B-A3B UD-Q4_K_M · 64k (lighter RAM)"
-            echo "  ninfer-qwen4-64-xhigh       Qwen4 35B-A3B UD-Q4_K_M · 64k (xhigh + budget 6k + lighter RAM)"
-            echo "  fast-256 / qwen4-256        Qwen4 35B-A3B UD-Q4_K_M · 256k (sk4v4 + vision, ~5.1k pp, ~127 tok/s)"
-            echo "  fast-256-xhigh / qwen4-256-xhigh Qwen4 35B-A3B UD-Q4_K_M · 256k (xhigh + budget 6k + sk4v4 + vision)"
-            echo "  turbo / swift               Swift Qwen4 35B-A3B IQ4_XS · 128k (NInfer, ~153-168 tok/s)"
-            echo "  turbo-xhigh / swift-xhigh   Swift Qwen4 35B-A3B IQ4_XS · 128k (xhigh + budget 6k, ~95-103 tok/s)"
-            echo "  swift-64 / swift-64-xhigh   Swift Qwen4 35B-A3B IQ4_XS · 64k (lighter RAM)"
-            echo "  uncensored                  Qwen4 35B-A3B Uncensored Q4_K_M · 128k (DealignAI, NInfer v4)"
-            echo "  uncensored-xhigh            Qwen4 35B-A3B Uncensored Q4_K_M · 128k (xhigh + budget 6k + post-thinking)"
-            echo "  uncensored-64               Qwen4 35B-A3B Uncensored Q4_K_M · 64k (lighter RAM)"
-            echo "  uncensored-64-xhigh         Qwen4 35B-A3B Uncensored Q4_K_M · 64k (xhigh + budget 6k + lighter RAM)"
-            echo "  smart / flash-coder         Qwen3.8-Flash-Next Coder · 64k (PolyStrata, ~39-47 tok/s)"
-            echo "  smart-128 / flash-coder-128 Qwen3.8-Flash-Next Coder · 128k (PolyStrata, ~37-41 tok/s)"
-            echo ""
-            echo "Commands:"
-            echo "  status                      Show server health, context, VRAM, RAM and active mode"
-            echo "  start [mode]                Start local AI server (default: last mode, else default_mode)"
-            echo "  stop                        Stop local AI server daemon"
-            echo "  restart                     Restart local AI server daemon"
-            echo "  mode [mode|toggle]          Switch mode or toggle across active profiles"
-            echo "  toggle                      Cycle: ninfer-qwen4 -> ninfer-qwen4-xhigh -> flash-coder -> flash-coder-128"
-            echo "  setup-ninfer-qwen4          Download Qwen4-35B-A3B UD-Q4_K_M + Q8_0 ngram table"
-            echo "  setup-ninfer-swift          Download Swift Qwen4-35B-A3B IQ4_XS + Q8_0 ngram table"
-            echo "  setup-ninfer-qwen4-uncensored Download Qwen4 Uncensored DealignAI Q4_K_M (v4) + Q8_0 ngram table"
-            echo "  setup-flash-coder [Q] [CTX] Install PolyStrata + Qwen3.8-Flash-Next Coder (default: IQ1_M, 65536)"
-            echo "  update [--check] [target]   Update NInfer-all & PolyStrata (target: all|ninfer|polystrata)"
-            echo "  log                         Tail active server log in real time"
+            print_help
             ;;
         *)
-            if [[ "$(get_profile_params "$cmd")" != "unknown" ]]; then
-                apply_mode "$cmd"
+            parse_launch_flags "$@"
+            if (( ${#POSITIONAL_ARGS[@]} != 1 )); then
+                echo "❌ Expected a single profile or command, got: ${POSITIONAL_ARGS[*]:-(none)}" >&2
+                echo "Run 'ai-local --help' for usage." >&2
+                exit 1
+            fi
+            if [[ "$(get_profile_params "${POSITIONAL_ARGS[0]}")" != "unknown" ]]; then
+                apply_mode "${POSITIONAL_ARGS[0]}"
             else
-                echo "❌ Unknown command: $cmd"
-                echo "Run 'ai-local --help' for usage."
+                echo "❌ Unknown command: ${POSITIONAL_ARGS[0]}" >&2
+                echo "Run 'ai-local --help' for usage." >&2
                 exit 1
             fi
             ;;
